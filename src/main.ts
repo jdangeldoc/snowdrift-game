@@ -1,0 +1,487 @@
+import './styles.css';
+import { GameEngine } from './game/engine';
+import { LEVELS } from './game/levels';
+import { TOOLS } from './game/tools';
+import type { HudSnapshot, LevelDef } from './game/types';
+import type { BonusHudInfo } from './game/bonus/bonusTypes';
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const hudTop = document.getElementById('hud-top') as HTMLElement;
+const hudBottom = document.getElementById('hud-bottom') as HTMLElement;
+const hudLevelName = document.getElementById('hud-level-name') as HTMLElement;
+const hudWeatherIcon = document.getElementById('hud-weather-icon') as HTMLElement;
+const hudWeatherLabel = document.getElementById('hud-weather-label') as HTMLElement;
+const hudRateTag = document.getElementById('hud-rate-tag') as HTMLElement;
+const hudIceBadge = document.getElementById('hud-ice-badge') as HTMLElement;
+const hudIcePct = document.getElementById('hud-ice-pct') as HTMLElement;
+const hudSlowmoBadge = document.getElementById('hud-slowmo-badge') as HTMLElement;
+const hudSlowmoSec = document.getElementById('hud-slowmo-sec') as HTMLElement;
+const hudShiftPanel = document.getElementById('hud-shift-panel') as HTMLElement;
+const hudTimer = document.getElementById('hud-timer') as HTMLElement;
+const hudLoadPct = document.getElementById('hud-load-pct') as HTMLElement;
+const hudLoadFill = document.getElementById('hud-load-fill') as HTMLElement;
+const hudScore = document.getElementById('hud-score') as HTMLElement;
+const hudCombo = document.getElementById('hud-combo') as HTMLElement;
+const hudHeartsBlock = document.getElementById('hud-hearts-block') as HTMLElement;
+const hudHearts = document.getElementById('hud-hearts') as HTMLElement;
+const toolDock = document.getElementById('tool-dock') as HTMLElement;
+const btnLevels = document.getElementById('btn-levels') as HTMLButtonElement;
+const btnBonusMenu = document.getElementById('btn-bonus-menu') as HTMLButtonElement;
+const btnZen = document.getElementById('btn-zen') as HTMLButtonElement;
+const btnAudio = document.getElementById('btn-audio') as HTMLButtonElement;
+const audioIcon = document.getElementById('audio-icon') as HTMLElement;
+const audioLabel = document.getElementById('audio-label') as HTMLElement;
+const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
+const btnPlowTruck = document.getElementById('btn-plow-truck') as HTMLButtonElement;
+const plowChargeFill = document.getElementById('plow-charge-fill') as HTMLElement;
+const plowCooldownLabel = document.getElementById('plow-cooldown-label') as HTMLElement;
+const toastBanner = document.getElementById('toast-banner') as HTMLElement;
+const modalOverlay = document.getElementById('modal-overlay') as HTMLElement;
+const modalCard = document.getElementById('modal-card') as HTMLElement;
+
+// Bonus HUD elements
+const hudBonus = document.getElementById('hud-bonus') as HTMLElement;
+const bonusFooter = document.getElementById('bonus-footer') as HTMLElement;
+const bonusPhaseLabel = document.getElementById('bonus-phase-label') as HTMLElement;
+const bonusTitleShort = document.getElementById('bonus-title-short') as HTMLElement;
+const bonusProgressPct = document.getElementById('bonus-progress-pct') as HTMLElement;
+const bonusProgressFill = document.getElementById('bonus-progress-fill') as HTMLElement;
+const bonusSpeed = document.getElementById('bonus-speed') as HTMLElement;
+const bonusScore = document.getElementById('bonus-score') as HTMLElement;
+const bonusHintPill = document.getElementById('bonus-hint-pill') as HTMLElement;
+const btnBonusAction = document.getElementById('btn-bonus-action') as HTMLButtonElement;
+const bonusCompleteCard = document.getElementById('bonus-complete-card') as HTMLElement;
+const bonusCompleteTitle = document.getElementById('bonus-complete-title') as HTMLElement;
+const bonusCompleteSub = document.getElementById('bonus-complete-sub') as HTMLElement;
+const btnBonusExit = document.getElementById('btn-bonus-exit') as HTMLButtonElement;
+const btnBonusReplay = document.getElementById('btn-bonus-replay') as HTMLButtonElement;
+const btnBonusAgain = document.getElementById('btn-bonus-again') as HTMLButtonElement;
+const btnBonusContinue = document.getElementById('btn-bonus-continue') as HTMLButtonElement;
+
+let toastTimeout = 0;
+
+function showToast(msg: string): void {
+  toastBanner.textContent = msg;
+  toastBanner.classList.remove('hidden');
+  window.clearTimeout(toastTimeout);
+  toastTimeout = window.setTimeout(() => {
+    toastBanner.classList.add('hidden');
+  }, 4600);
+}
+
+function formatTime(sec: number): string {
+  const s = Math.max(0, Math.ceil(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+// Build illustrated tool dock buttons
+const toolButtons = new Map<string, HTMLButtonElement>();
+let rcCountBadge: HTMLElement | null = null;
+let saltStatusBadge: HTMLElement | null = null;
+let thermalStatusBadge: HTMLElement | null = null;
+for (const tool of TOOLS) {
+  const btn = document.createElement('button');
+  btn.className = 'tool-btn';
+  btn.title = `${tool.name} (${tool.key}) — ${tool.description}`;
+  const extraBadge =
+    tool.id === 'rcplow'
+      ? '<span class="tool-count" id="rc-plow-count">3</span>'
+      : tool.id === 'salt'
+        ? '<span class="tool-status" id="salt-status">10s</span>'
+        : tool.id === 'thermal'
+          ? '<span class="tool-status" id="thermal-status">7s</span>'
+          : '';
+  btn.innerHTML = `
+    ${extraBadge}
+    <span class="tool-key">${tool.key}</span>
+    <img class="tool-sprite" src="${tool.sprite}" alt="${tool.name}" />
+    <span class="tool-name">${tool.name}</span>
+  `;
+  if (tool.id === 'rcplow') rcCountBadge = btn.querySelector('#rc-plow-count');
+  if (tool.id === 'salt') saltStatusBadge = btn.querySelector('#salt-status');
+  if (tool.id === 'thermal') thermalStatusBadge = btn.querySelector('#thermal-status');
+  btn.addEventListener('click', () => {
+    engine.audio.unlockFromGesture();
+    engine.selectTool(tool.id);
+  });
+  toolDock.appendChild(btn);
+  toolButtons.set(tool.id, btn);
+}
+
+function renderHud(hud: HudSnapshot): void {
+  hudLevelName.textContent = hud.levelName;
+  hudWeatherIcon.textContent = hud.weatherIcon;
+  hudWeatherLabel.textContent = hud.weatherLabel;
+
+  hudRateTag.textContent = hud.fallRateTag;
+  hudRateTag.className = `rate-tag ${hud.fallRateTag.toLowerCase()}`;
+
+  if (hud.icePct > 0) {
+    hudIceBadge.classList.remove('hidden');
+    hudIcePct.textContent = `${hud.icePct}%`;
+  } else {
+    hudIceBadge.classList.add('hidden');
+  }
+
+  if (hud.monsterSlowTimer > 0) {
+    hudSlowmoBadge.classList.remove('hidden');
+    hudSlowmoSec.textContent = `${Math.ceil(hud.monsterSlowTimer)}s`;
+  } else {
+    hudSlowmoBadge.classList.add('hidden');
+  }
+
+  hudShiftPanel.style.opacity = hud.zenMode ? '0.45' : '1';
+  hudTimer.textContent = hud.zenMode ? '∞' : formatTime(hud.timeRemaining);
+  hudLoadPct.textContent = `${hud.loadPct}%`;
+  hudLoadFill.style.width = `${hud.loadPct}%`;
+  hudLoadFill.classList.toggle('warn', hud.loadPct >= 58 && hud.loadPct < 82);
+  hudLoadFill.classList.toggle('danger', hud.loadPct >= 82);
+
+  hudScore.textContent = hud.score.toLocaleString();
+  if (hud.combo > 1) {
+    hudCombo.textContent = `x${hud.combo}`;
+    hudCombo.classList.remove('hidden');
+  } else {
+    hudCombo.classList.add('hidden');
+  }
+
+  hudHeartsBlock.classList.toggle('hidden', hud.zenMode);
+  hudHearts.textContent = '❤️'.repeat(Math.max(0, hud.hp)) + '🖤'.repeat(Math.max(0, hud.maxHp - hud.hp));
+
+  btnZen.classList.toggle('active', hud.zenMode);
+
+  if (!hud.audioUnlocked) {
+    btnAudio.classList.add('needs-unlock');
+    audioIcon.textContent = '🔇';
+    audioLabel.textContent = 'Enable Sound';
+  } else if (hud.audioMuted) {
+    btnAudio.classList.remove('needs-unlock');
+    audioIcon.textContent = '🔇';
+    audioLabel.textContent = 'Muted';
+  } else {
+    btnAudio.classList.remove('needs-unlock');
+    audioIcon.textContent = '🔊';
+    audioLabel.textContent = 'Sound';
+  }
+
+  for (const tool of TOOLS) {
+    const btn = toolButtons.get(tool.id);
+    if (!btn) continue;
+    const unlocked = hud.unlockedTools.includes(tool.id);
+    btn.classList.toggle('locked', !unlocked);
+    btn.classList.toggle('active', hud.activeTool === tool.id);
+  }
+
+  if (rcCountBadge) {
+    rcCountBadge.textContent = `${hud.rcPlowsRemaining}`;
+    rcCountBadge.classList.toggle('empty', hud.rcPlowsRemaining <= 0);
+  }
+
+  const saltBtn = toolButtons.get('salt');
+  if (saltStatusBadge && saltBtn) {
+    const reloading = hud.saltReloadTimer > 0;
+    saltStatusBadge.textContent = reloading ? `LOAD ${Math.ceil(hud.saltReloadTimer)}s` : `${Math.ceil(hud.saltSupply)}s`;
+    saltStatusBadge.classList.toggle('off', reloading);
+    saltBtn.classList.toggle('cooling', reloading);
+  }
+
+  const thermalBtn = toolButtons.get('thermal');
+  if (thermalStatusBadge && thermalBtn) {
+    const off = hud.thermalCooldown > 0;
+    thermalStatusBadge.textContent = off ? `OFF ${Math.ceil(hud.thermalCooldown)}s` : `${Math.ceil(hud.thermalFuel)}s`;
+    thermalStatusBadge.classList.toggle('off', off);
+    thermalBtn.classList.toggle('cooling', off);
+  }
+
+  const ready = hud.plowTruckCooldown <= 0.05;
+  const pct = ready ? 1 : Math.max(0, 1 - hud.plowTruckCooldown / Math.max(1, hud.plowTruckMaxCooldown));
+  btnPlowTruck.classList.toggle('hidden', !hud.plowTruckVisible);
+  btnPlowTruck.classList.toggle('ready', ready);
+  plowChargeFill.style.width = `${Math.round(pct * 100)}%`;
+  plowCooldownLabel.textContent = ready ? 'READY' : `${Math.ceil(hud.plowTruckCooldown)}s`;
+}
+
+function renderBonusHud(info: BonusHudInfo | null): void {
+  const inBonus = info !== null;
+  hudTop.classList.toggle('hidden', inBonus);
+  hudBottom.classList.toggle('hidden', inBonus);
+  hudBonus.classList.toggle('hidden', !inBonus);
+  bonusFooter.classList.toggle('hidden', !inBonus);
+
+  if (!info) return;
+
+  bonusPhaseLabel.textContent = info.phaseLabel;
+  bonusTitleShort.textContent = info.title;
+  bonusProgressPct.textContent = `${info.progressPct}%`;
+  bonusProgressFill.style.width = `${info.progressPct}%`;
+  bonusSpeed.textContent = info.speedLabel;
+  bonusScore.textContent = info.score.toLocaleString();
+
+  bonusHintPill.textContent = info.hint;
+  bonusHintPill.classList.toggle('hidden', info.finished);
+  btnBonusAction.classList.toggle('hidden', info.finished);
+  if (info.phaseLabel.includes('Flight')) {
+    btnBonusAction.textContent = '🪽 Shed Wing Snow';
+  } else if (info.phaseLabel.includes('Take Skis Off')) {
+    btnBonusAction.textContent = '🎿 Take Skis Off!';
+  } else if (info.phaseLabel.includes('Chute') || info.phaseLabel.includes('Valley') || info.phaseLabel.includes('Pond')) {
+    btnBonusAction.textContent = '🛷 Hop Bump';
+  } else {
+    btnBonusAction.textContent = '🎿 Jump Turn';
+  }
+
+  bonusCompleteCard.classList.toggle('hidden', !info.finished);
+  bonusCompleteCard.classList.toggle('failed', Boolean(info.failed));
+  if (info.finished) {
+    bonusCompleteTitle.textContent = info.finishTitle ?? 'Bonus Complete!';
+    bonusCompleteSub.textContent = info.finishSubtitle ?? '';
+    btnBonusContinue.textContent = info.nextActionLabel ?? 'Continue →';
+  }
+}
+
+function closeModal(): void {
+  modalOverlay.classList.add('hidden');
+  engine.paused = false;
+}
+
+function openLevelSelect(): void {
+  engine.paused = true;
+  modalOverlay.classList.remove('hidden');
+
+  const cardsHtml = LEVELS.map((lvl, idx) => {
+    const done = engine.progress.completedLevels.includes(lvl.id);
+    const best = engine.progress.bestScores[lvl.id];
+    const isCurrent = idx === engine.levelIndex && !engine.activeBonus;
+    return `
+      <button class="level-card ${isCurrent ? 'current' : ''}" data-level-idx="${idx}">
+        <div class="level-card-top">
+          <span class="level-card-title">${lvl.id}. ${lvl.name}</span>
+          <span class="level-badge">${done ? `✓ ${best ? best.toLocaleString() : 'Cleared'}` : ''}</span>
+        </div>
+        <div class="level-card-desc">${lvl.subtitle}</div>
+      </button>
+    `;
+  }).join('');
+
+  modalCard.innerHTML = `
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">❄ Shifts & Bonus Adventures</div>
+        <div class="modal-sub">Play any snow-clearing shift or jump straight into the first-person Bonus Games!</div>
+      </div>
+      <button id="modal-close" class="icon-btn" title="Close">✕</button>
+    </div>
+
+    <div class="bonus-section-label">First-Person Bonus Games</div>
+    <div class="bonus-grid">
+      <button class="bonus-card" id="launch-bobsled">
+        <div class="level-card-top">
+          <span class="level-card-title">🛷 Midpoint Bonus: Bobsled Run</span>
+        </div>
+        <div class="level-card-desc">First-person icy luge chute → dodge alpine pines & drift frozen ice → step out & meet friends by the campfire!</div>
+      </button>
+      <button class="bonus-card" id="launch-finale">
+        <div class="level-card-top">
+          <span class="level-card-title">✈️ Final Bonus: Plane & Ski Lodge</span>
+        </div>
+        <div class="level-card-desc">Clear snow off bush-plane wings → soft snow landing → ski vertical wall, bowl & black diamond → skis off for hot cocoa!</div>
+      </button>
+    </div>
+
+    <div class="bonus-section-label">Snow-Clearing Campaign (8 Levels)</div>
+    <div class="level-grid">${cardsHtml}</div>
+    <div class="modal-actions">
+      <button id="modal-resume" class="btn-secondary">Resume</button>
+    </div>
+  `;
+
+  modalCard.querySelector('#modal-close')?.addEventListener('click', closeModal);
+  modalCard.querySelector('#modal-resume')?.addEventListener('click', closeModal);
+  modalCard.querySelector('#launch-bobsled')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('bobsled');
+  });
+  modalCard.querySelector('#launch-finale')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('finale');
+  });
+  modalCard.querySelectorAll<HTMLButtonElement>('.level-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      const idx = Number(card.dataset.levelIdx ?? 0);
+      modalOverlay.classList.add('hidden');
+      engine.loadLevel(idx, true);
+    });
+  });
+}
+
+function openShiftEndModal(won: boolean, level: LevelDef, score: number, failReason?: string): void {
+  modalOverlay.classList.remove('hidden');
+  const hasNext = engine.levelIndex < LEVELS.length - 1;
+  const isMidpoint = won && level.id === 4;
+  const isFinale = won && level.id === 8;
+
+  modalCard.innerHTML = `
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">${
+          isFinale
+            ? '🌅 Dawn Breaks — Campaign Complete!'
+            : isMidpoint
+              ? '🛷 Midpoint Reached — Bonus Unlocked!'
+              : won
+                ? '✨ Shift Cleared!'
+                : failReason
+                  ? '☠️ Defeated by Frost Monsters!'
+                  : '❄️ Snowed In!'
+        }</div>
+        <div class="modal-sub">
+          ${
+            isFinale
+              ? `You survived the Whiteout Finale with <strong>${score.toLocaleString()}</strong> Warmth Points! Ready to board the bush plane for the grand flight, alpine ski descent & hot cocoa?`
+              : isMidpoint
+                ? `Halfway through the storm with <strong>${score.toLocaleString()}</strong> Warmth Points! Jump into the first-person <strong>Bobsled Chute & Campfire</strong> bonus run!`
+                : won
+                  ? `You kept <strong>${level.name}</strong> clear through the storm with <strong>${score.toLocaleString()}</strong> Warmth Points.`
+                  : failReason
+                    ? failReason
+                    : `The snowdrifts overwhelmed <strong>${level.name}</strong>. Use Salt/Heater on cyan ice, Sweeper/Blower on snow, and Plows during blizzards!`
+          }
+        </div>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button id="end-levels" class="btn-secondary">All Levels</button>
+      <button id="end-retry" class="btn-secondary">Replay</button>
+      ${
+        isMidpoint
+          ? '<button id="end-next" class="btn-secondary">Skip to Level 5</button><button id="end-bonus-bobsled" class="btn-primary">🛷 Play Bobsled Bonus!</button>'
+          : isFinale
+            ? '<button id="end-bonus-finale" class="btn-primary">✈️ Play Plane & Ski Finale!</button>'
+            : won && hasNext
+              ? '<button id="end-next" class="btn-primary">Next Shift →</button>'
+              : ''
+      }
+    </div>
+  `;
+
+  modalCard.querySelector('#end-levels')?.addEventListener('click', openLevelSelect);
+  modalCard.querySelector('#end-retry')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.loadLevel(engine.levelIndex, false);
+  });
+  modalCard.querySelector('#end-next')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.loadLevel(engine.levelIndex + 1, true);
+  });
+  modalCard.querySelector('#end-bonus-bobsled')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('bobsled');
+  });
+  modalCard.querySelector('#end-bonus-finale')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('finale');
+  });
+}
+
+const engine = new GameEngine(canvas, {
+  onHudUpdate: renderHud,
+  onBonusHudUpdate: renderBonusHud,
+  onToast: showToast,
+  onShiftEnd: openShiftEndModal,
+});
+
+btnLevels.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  openLevelSelect();
+});
+
+btnBonusMenu.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  openLevelSelect();
+});
+
+btnBonusExit.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.exitBonus();
+});
+
+btnBonusReplay.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.activeBonus?.reset();
+});
+
+btnBonusAction.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.activeBonus?.onActionClick(
+    engine.world.width * 0.5,
+    engine.world.height * 0.5,
+    engine.world.width,
+    engine.world.height
+  );
+});
+
+btnBonusAgain.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.activeBonus?.reset();
+});
+
+btnBonusContinue.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  const bonusId = engine.activeBonus?.id;
+  if (bonusId === 'bobsled') {
+    engine.exitBonus(4); // Continue to Level 5 (index 4)!
+  } else {
+    engine.exitBonus(0); // Return to Snowdrift!
+  }
+});
+
+btnZen.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.setZenMode(!engine.zenMode);
+});
+
+btnAudio.addEventListener('click', () => {
+  if (btnAudio.classList.contains('needs-unlock') || !engine.audio.unlocked) {
+    engine.audio.unlockFromGesture();
+    engine.audio.setMuted(false);
+    btnAudio.classList.remove('needs-unlock');
+    audioIcon.textContent = '🔊';
+    audioLabel.textContent = 'Sound';
+    engine.audio.playChime(1.0);
+  } else {
+    engine.audio.setMuted(!engine.audio.muted);
+    audioIcon.textContent = engine.audio.muted ? '🔇' : '🔊';
+    audioLabel.textContent = engine.audio.muted ? 'Muted' : 'Sound';
+    if (!engine.audio.muted) engine.audio.playChime(1.0);
+  }
+});
+
+btnReset.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.loadLevel(engine.levelIndex, false);
+});
+
+btnPlowTruck.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.summonPlowTruck();
+});
+
+window.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() === 'm') {
+    engine.audio.unlockFromGesture();
+    engine.audio.setMuted(!engine.audio.muted);
+  } else if (e.key === 'Escape' && !modalOverlay.classList.contains('hidden')) {
+    closeModal();
+  }
+});
+
+modalOverlay.addEventListener('click', (e) => {
+  if (e.target === modalOverlay && !engine.ended) {
+    closeModal();
+  }
+});
+
+engine.start();
+showToast('Sweep across the drift — click anywhere to activate crisp snow & blizzard audio!');

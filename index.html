@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Snowdrift" />
+    <meta name="theme-color" content="#18191e" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <title>Snowdrift — Tactile Snow Clearing</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+
+      <!-- Main Snowdrift Top HUD -->
+      <header id="hud-top" class="hud-bar">
+        <div class="hud-group hud-left">
+          <button id="btn-levels" class="pill-btn" title="Select Level or Bonus Games">
+            <span class="pill-icon">❄</span>
+            <span id="hud-level-name">1. Quiet Window</span>
+            <span class="chevron">▾</span>
+          </button>
+          <div id="hud-weather" class="weather-badge" title="Current Weather & Snowfall Rate">
+            <span id="hud-weather-icon">🌨</span>
+            <span id="hud-weather-label">Soft Powder</span>
+            <span id="hud-rate-tag" class="rate-tag">GENTLE</span>
+          </div>
+          <div id="hud-ice-badge" class="ice-badge hidden" title="Cyan Black Ice coverage — use Salt (3) or Heater (6)">
+            <span>🧊 ICE</span>
+            <span id="hud-ice-pct" class="mono-val">0%</span>
+          </div>
+          <div id="hud-slowmo-badge" class="slowmo-badge hidden" title="All monsters slowed to super slow-mo!">
+            <span>⏱ SLOW-MO</span>
+            <span id="hud-slowmo-sec" class="mono-val">10s</span>
+          </div>
+        </div>
+
+        <div class="hud-group hud-center" id="hud-shift-panel">
+          <div class="meter-block" title="Time remaining in shift">
+            <span class="meter-label">SHIFT</span>
+            <span id="hud-timer" class="mono-val">00:45</span>
+          </div>
+          <div class="meter-block meter-wide" title="Keep snow burden below 100% to survive">
+            <div class="meter-head">
+              <span class="meter-label">SNOW LOAD</span>
+              <span id="hud-load-pct" class="mono-val">0%</span>
+            </div>
+            <div class="bar-track">
+              <div id="hud-load-fill" class="bar-fill"></div>
+            </div>
+          </div>
+          <div class="meter-block" id="hud-hearts-block" title="Health: 3 small monster hits or 1 large monster hit = Game Over">
+            <span class="meter-label">HEALTH</span>
+            <span id="hud-hearts" class="hearts-val">❤️❤️❤️</span>
+          </div>
+          <div class="meter-block" title="Cleared snow score & Flow combo">
+            <span class="meter-label">WARMTH</span>
+            <div class="score-row">
+              <span id="hud-score" class="mono-val">0</span>
+              <span id="hud-combo" class="combo-tag hidden">x2</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-group hud-right">
+          <button id="btn-bonus-menu" class="pill-btn bonus-pill" title="Play Midpoint Bobsled or Final Plane & Ski Bonus Games">
+            <span>🛷 Bonus</span>
+          </button>
+          <button id="btn-zen" class="pill-btn" title="Toggle Zen Cozy Mode (No Fail State)">
+            <span>✨ Zen</span>
+          </button>
+          <button id="btn-audio" class="pill-btn audio-btn" title="Toggle Sound (M)">
+            <span id="audio-icon">🔊</span>
+            <span id="audio-label" class="audio-label">Sound</span>
+          </button>
+          <button id="btn-reset" class="icon-btn" title="Restart Level (R)">↺</button>
+        </div>
+      </header>
+
+      <!-- Bonus Mode Top HUD -->
+      <header id="hud-bonus" class="hud-bar hidden">
+        <div class="hud-group hud-left">
+          <button id="btn-bonus-exit" class="pill-btn" title="Return to Snowdrift">
+            <span>← Back</span>
+          </button>
+          <div class="weather-badge bonus-phase-badge">
+            <span id="bonus-phase-label">🛷 Icy Bobsled Chute</span>
+          </div>
+        </div>
+
+        <div class="hud-group hud-center">
+          <div class="meter-block meter-wide">
+            <div class="meter-head">
+              <span id="bonus-title-short" class="meter-label">BONUS RUN</span>
+              <span id="bonus-progress-pct" class="mono-val">0%</span>
+            </div>
+            <div class="bar-track">
+              <div id="bonus-progress-fill" class="bar-fill"></div>
+            </div>
+          </div>
+          <div class="meter-block">
+            <span class="meter-label">SPEED</span>
+            <span id="bonus-speed" class="mono-val">0 mph</span>
+          </div>
+          <div class="meter-block">
+            <span class="meter-label">SCORE</span>
+            <span id="bonus-score" class="mono-val">0</span>
+          </div>
+        </div>
+
+        <div class="hud-group hud-right">
+          <button id="btn-bonus-replay" class="icon-btn" title="Replay Bonus (R)">↺</button>
+        </div>
+      </header>
+
+      <!-- Bonus Mode Bottom Controls Hint & Finish Banner -->
+      <div id="bonus-footer" class="bonus-footer hidden">
+        <div class="bonus-controls-row">
+          <div id="bonus-hint-pill" class="bonus-hint-pill">Steer with Mouse or A/D</div>
+          <button id="btn-bonus-action" class="bonus-action-btn" title="Trigger Bonus Action (Space)">⚡ Action</button>
+        </div>
+        <div id="bonus-complete-card" class="bonus-complete-card hidden">
+          <div id="bonus-complete-title" class="bonus-complete-title"></div>
+          <div id="bonus-complete-sub" class="bonus-complete-sub"></div>
+          <div class="bonus-complete-actions">
+            <button id="btn-bonus-again" class="btn-secondary">Replay</button>
+            <button id="btn-bonus-continue" class="btn-primary">Continue →</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Floating Toast / Announcement -->
+      <div id="toast-banner" class="toast hidden"></div>
+
+      <!-- Bottom Tool Dock -->
+      <footer id="hud-bottom">
+        <div id="tool-dock" class="tool-dock"></div>
+        <button id="btn-plow-truck" class="plow-btn hidden" title="Summon Heavy Plow Truck (Space — 1 per 18 seconds)">
+          <img src="./sprites/plow_truck.png" alt="Heavy Plow Truck" class="plow-sprite" />
+          <div class="plow-meta">
+            <div class="plow-head">
+              <span class="plow-title">Plow Truck</span>
+              <span id="plow-cooldown-label" class="plow-cd">READY</span>
+            </div>
+            <div class="plow-charge-track">
+              <div id="plow-charge-fill" class="plow-charge-fill"></div>
+            </div>
+          </div>
+          <kbd>Space</kbd>
+        </button>
+      </footer>
+
+      <!-- Overlay Modal (Level Select / Win / Lose) -->
+      <div id="modal-overlay" class="modal-overlay hidden">
+        <div id="modal-card" class="modal-card"></div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,241 @@
+export type ToolId = 'rake' | 'shovel' | 'salt' | 'blower' | 'rcplow' | 'thermal';
+
+export interface ToolDef {
+  id: ToolId;
+  name: string;
+  sprite: string;
+  key: string;
+  unlockLevel: number;
+  description: string;
+  radius: number;
+  color: string;
+}
+
+export type WeatherKind = 'powder' | 'heavy' | 'sleet' | 'blizzard';
+
+export type CurveKind = 'arch' | 'wave' | 'dip';
+
+export interface LedgeConfig {
+  id: string;
+  label?: string;
+  xStart: number;
+  xEnd: number;
+  y: number;
+  height: number;
+  style: 'chatbar' | 'roof' | 'awning' | 'walkway' | 'bridge' | 'platform' | 'road';
+  hasWarmGlow?: boolean;
+  maxDepth: number;
+  snowmanX?: number;
+  decor?: 'chat_ui' | 'porch' | 'cafe' | 'bus_stop' | 'bridge' | 'lamps' | 'depot' | 'town';
+  curve?: CurveKind;
+  curveAmp?: number;
+}
+
+export interface LedgeState {
+  config: LedgeConfig;
+  x: number;
+  y: number;
+  width: number;
+  colWidth: number;
+  cols: number;
+  baseY: Float32Array;
+  powder: Float32Array;
+  packed: Float32Array;
+  ice: Float32Array;
+  wetness: Float32Array;
+  salt: Float32Array;
+  clearFlash: number;
+  wasClear: boolean;
+}
+
+export interface SnowParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  kind:
+    | 'snow'
+    | 'heavy_snow'
+    | 'sleet'
+    | 'spray'
+    | 'clump'
+    | 'ice_shard'
+    | 'salt'
+    | 'fizz'
+    | 'steam'
+    | 'flame'
+    | 'wind_puff'
+    | 'spark'
+    | 'warmth';
+  alpha: number;
+  life: number;
+  maxLife: number;
+  mass: number;
+  windFactor: number;
+  wobblePhase: number;
+}
+
+export interface SnowmanState {
+  ledgeIndex: number;
+  x: number;
+  y: number;
+  wobble: number;
+  wobbleVel: number;
+  happyTimer: number;
+  buriedRatio: number;
+  scarfWave: number;
+}
+
+export interface RcPlowState {
+  id: number;
+  ledgeIndex: number;
+  x: number;
+  dir: 1 | -1;
+  speed: number;
+  life: number;
+  maxLife: number;
+  beaconPhase: number;
+}
+
+export interface PlowTruckState {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  ledgeIndex: number;
+  headlightFlicker: number;
+}
+
+export interface AmbientVehicle {
+  active: boolean;
+  kind: 'bus' | 'car' | 'train';
+  x: number;
+  y: number;
+  vx: number;
+  width: number;
+  height: number;
+  color: string;
+  stoppedTimer: number;
+  ledgeIndex: number;
+}
+
+export type MonsterKind = 'gremlin' | 'wraith' | 'yeti' | 'elemental';
+
+export interface MonsterEntity {
+  id: number;
+  kind: MonsterKind;
+  isLarge: boolean;
+  ledgeIndex: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  animPhase: number;
+  actionTimer: number;
+  attackTimer: number;
+  hitFlash: number;
+  knockedOff: boolean;
+  facing: 1 | -1;
+  castGlow: number;
+}
+
+export interface HazardProjectile {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  lethal: boolean;
+  life: number;
+  maxLife: number;
+  kind: 'snowball' | 'frostbolt' | 'boulder';
+}
+
+export interface MagicSnowball {
+  active: boolean;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  spinAngle: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  curlPhase: number;
+  trail: Array<{ x: number; y: number }>;
+}
+
+export interface LevelDef {
+  id: number;
+  name: string;
+  subtitle: string;
+  durationSec: number;
+  snowRate: number;
+  flakeMass: number;
+  heavyRatio: number;
+  sleetChance: number;
+  initialIcePatches: number;
+  blizzardFreq: number;
+  windStrength: number;
+  monsters: {
+    gremlinInterval?: number;
+    wraithInterval?: number;
+    yetiInterval?: number;
+    elementalInterval?: number;
+  };
+  ambientVehicle?: 'bus' | 'car' | 'train';
+  allowPlowTruck: boolean;
+  unlockedTools: ToolId[];
+  unlockMessage?: string;
+  ledges: LedgeConfig[];
+  dawnFinish?: boolean;
+}
+
+export interface PointerState {
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  vx: number;
+  vy: number;
+  speed: number;
+  facing: 1 | -1; // 1 = traveling/facing right, -1 = traveling/facing left
+  isTouch: boolean;
+  down: boolean;
+  inside: boolean;
+}
+
+export interface HudSnapshot {
+  levelId: number;
+  levelName: string;
+  weatherIcon: string;
+  weatherLabel: string;
+  fallRateTag: string;
+  timeRemaining: number;
+  loadPct: number;
+  icePct: number;
+  score: number;
+  combo: number;
+  hp: number;
+  maxHp: number;
+  monsterSlowTimer: number;
+  zenMode: boolean;
+  activeTool: ToolId;
+  unlockedTools: ToolId[];
+  rcPlowsRemaining: number;
+  thermalFuel: number;
+  thermalCooldown: number;
+  saltSupply: number;
+  saltReloadTimer: number;
+  plowTruckVisible: boolean;
+  plowTruckCooldown: number;
+  plowTruckMaxCooldown: number;
+  audioUnlocked: boolean;
+  audioMuted: boolean;
+}

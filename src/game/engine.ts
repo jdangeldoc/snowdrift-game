@@ -1,0 +1,783 @@
+import type { HudSnapshot, LevelDef, PointerState, ToolId } from './types';
+import { LEVELS } from './levels';
+import { SnowWorld } from './snow';
+import { WeatherSystem } from './weather';
+import { EntityManager } from './entities';
+import { applyTool, TOOLS } from './tools';
+import { GameRenderer } from './renderer';
+import { SoundEngine } from './audio';
+import { SpriteBank } from './sprites';
+import type { BonusGame, BonusHudInfo, BonusId } from './bonus/bonusTypes';
+import { BobsledBonusGame } from './bonus/bobsledBonus';
+import { FinaleBonusGame } from './bonus/finaleBonus';
+
+export interface ProgressData {
+  completedLevels: number[];
+  bestScores: Record<number, number>;
+}
+
+const STORAGE_KEY = 'snowdrift_progress_v1';
+const PLOW_TRUCK_COOLDOWN_SEC = 18;
+const PLAYER_MAX_HP = 3;
+const THERMAL_ON_DURATION = 7; // 7s ON
+const THERMAL_OFF_COOLDOWN = 5; // 5s OFF
+const SALT_SHAKER_CYCLE = 10; // Refill every 10s of use
+const SALT_RELOAD_WAIT = 3.5; // Wait while salt loads into shaker
+const MONSTER_SLOW_DURATION = 10; // 10s super slow-mo when crazy snowball is hit!
+
+export interface EngineCallbacks {
+  onHudUpdate: (hud: HudSnapshot) => void;
+  onBonusHudUpdate: (info: BonusHudInfo | null) => void;
+  onToast: (message: string) => void;
+  onShiftEnd: (won: boolean, level: LevelDef, score: number, failReason?: string) => void;
+}
+
+export class GameEngine {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private callbacks: EngineCallbacks;
+
+  readonly world = new SnowWorld();
+  readonly weather = new WeatherSystem();
+  readonly entities = new EntityManager();
+  readonly renderer = new GameRenderer();
+  readonly audio = new SoundEngine();
+  readonly sprites = new SpriteBank();
+
+  private bobsledBonus = new BobsledBonusGame();
+  private finaleBonus = new FinaleBonusGame();
+  activeBonus: BonusGame | null = null;
+
+  levelIndex = 0;
+  zenMode = false;
+  paused = false;
+  ended = false;
+  activeTool: ToolId = 'rake';
+
+  score = 0;
+  combo = 1;
+  hp = PLAYER_MAX_HP;
+  private invulnTimer = 0;
+  private damageFlash = 0;
+  private comboTimer = 0;
+  private timeRemaining = 22;
+  /** Seconds remaining before Heavy Plow Truck can be summoned again (0 = ready!) */
+  private plowCooldown = 0;
+  private thermalFuel = THERMAL_ON_DURATION;
+  private thermalCooldown = 0;
+  private saltSupply = SALT_SHAKER_CYCLE;
+  private saltReloadTimer = 0;
+  private monsterSlowTimer = 0;
+  private shakeMag = 0;
+  private elapsed = 0;
+  private lastHudPush = 0;
+  private rafId = 0;
+  private lastFrameTime = 0;
+
+  private keys = {
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    space: false,
+  };
+
+  progress: ProgressData = { completedLevels: [], bestScores: {} };
+
+  pointer: PointerState = {
+    x: 0,
+    y: 0,
+    prevX: 0,
+    prevY: 0,
+    vx: 0,
+    vy: 0,
+    speed: 0,
+    facing: 1,
+    isTouch: false,
+    down: false,
+    inside: false,
+  };
+
+  constructor(canvas: HTMLCanvasElement, callbacks: EngineCallbacks) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('2D Canvas context unavailable');
+    this.ctx = ctx;
+    this.callbacks = callbacks;
+
+    this.loadProgress();
+    this.resize(false);
+    this.bindEvents();
+    this.loadLevel(0, false);
+  }
+
+  get currentLevel(): LevelDef {
+    return LEVELS[this.levelIndex] ?? LEVELS[0];
+  }
+
+  getUnlockedTools(): ToolId[] {
+    if (this.zenMode) {
+      return TOOLS.map((t) => t.id);
+    }
+    return this.currentLevel.unlockedTools;
+  }
+
+  start(): void {
+    this.lastFrameTime = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
+      this.lastFrameTime = now;
+      this.step(dt);
+      this.render();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  stop(): void {
+    cancelAnimationFrame(this.rafId);
+  }
+
+  startBonus(id: BonusId): void {
+    this.paused = false;
+    this.ended = false;
+    this.activeBonus = id === 'bobsled' ? this.bobsledBonus : this.finaleBonus;
+    this.activeBonus.reset();
+    this.canvas.classList.add('bonus-cursor');
+    this.audio.playWhoosh();
+    this.callbacks.onBonusHudUpdate(this.activeBonus.getHudInfo());
+  }
+
+  exitBonus(loadLevelIdx?: number): void {
+    this.activeBonus = null;
+    this.canvas.classList.remove('bonus-cursor');
+    this.audio.silenceContinuous();
+    this.callbacks.onBonusHudUpdate(null);
+    if (loadLevelIdx !== undefined) {
+      this.loadLevel(loadLevelIdx, true);
+    } else {
+      this.paused = false;
+      this.pushHud();
+    }
+  }
+
+  loadLevel(index: number, showToast = true): void {
+    this.activeBonus = null;
+    this.canvas.classList.remove('bonus-cursor');
+    this.callbacks.onBonusHudUpdate(null);
+
+    this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+    const level = this.currentLevel;
+
+    this.ended = false;
+    this.paused = false;
+    this.score = 0;
+    this.combo = 1;
+    this.comboTimer = 0;
+    this.hp = PLAYER_MAX_HP;
+    this.invulnTimer = 0;
+    this.damageFlash = 0;
+    this.timeRemaining = level.durationSec;
+    this.plowCooldown = 0;
+    this.thermalFuel = THERMAL_ON_DURATION;
+    this.thermalCooldown = 0;
+    this.saltSupply = SALT_SHAKER_CYCLE;
+    this.saltReloadTimer = 0;
+    this.monsterSlowTimer = 0;
+    this.shakeMag = 0;
+
+    const unlocked = this.getUnlockedTools();
+    if (!unlocked.includes(this.activeTool)) {
+      this.activeTool = unlocked[0] ?? 'rake';
+    }
+
+    this.weather.reset(level);
+    this.world.clearParticles();
+    this.world.buildLedges(level.ledges, this.world.width, this.world.height, false);
+    this.world.seedInitialDrift(15, level.heavyRatio, level.initialIcePatches);
+    this.entities.resetForLevel(level, this.world);
+
+    if (showToast && level.unlockMessage) {
+      this.callbacks.onToast(level.unlockMessage);
+    } else if (showToast) {
+      this.callbacks.onToast(`${level.id}. ${level.name} — ${level.subtitle}`);
+    }
+
+    this.pushHud();
+  }
+
+  setZenMode(enabled: boolean): void {
+    this.zenMode = enabled;
+    this.ended = false;
+    this.paused = false;
+    if (enabled) {
+      this.entities.monsters = [];
+      this.entities.projectiles = [];
+      this.hp = PLAYER_MAX_HP;
+      this.callbacks.onToast('Zen Mode ON — All tools unlocked & no fail state! Switch levels for faster storms & ice.');
+    } else {
+      this.loadLevel(this.levelIndex, false);
+      this.callbacks.onToast('Shift Mode ON — Survive the storm, dodge monsters & keep snow load below 100%!');
+    }
+    this.pushHud();
+  }
+
+  selectTool(toolId: ToolId): void {
+    if (!this.getUnlockedTools().includes(toolId)) return;
+    this.activeTool = toolId;
+    this.pushHud();
+  }
+
+  summonPlowTruck(): void {
+    if (this.activeBonus) return;
+    if (!this.currentLevel.allowPlowTruck && !this.zenMode) return;
+    if (this.plowCooldown > 0) {
+      this.callbacks.onToast(`Heavy Plow Truck recharging — ${Math.ceil(this.plowCooldown)}s left (1 per 18s).`);
+      return;
+    }
+    if (this.entities.summonPlowTruck(this.world)) {
+      this.plowCooldown = PLOW_TRUCK_COOLDOWN_SEC;
+      this.shakeMag = 8;
+      this.audio.playTruckHorn();
+      this.audio.playThud();
+      this.callbacks.onToast('Heavy Plow Truck roaring through! Next truck available in 18s.');
+      this.pushHud();
+    }
+  }
+
+  private step(dt: number): void {
+    this.elapsed += dt;
+
+    const dx = this.pointer.x - this.pointer.prevX;
+    const dy = this.pointer.y - this.pointer.prevY;
+    if (dx > 1.5) {
+      this.pointer.facing = 1; // Traveling right -> tool faces right!
+    } else if (dx < -1.5) {
+      this.pointer.facing = -1; // Traveling right-to-left -> tool faces left!
+    }
+    const instVx = dx / dt;
+    const instVy = dy / dt;
+    this.pointer.vx += (instVx - this.pointer.vx) * Math.min(1, dt * 18);
+    this.pointer.vy += (instVy - this.pointer.vy) * Math.min(1, dt * 18);
+    this.pointer.speed = Math.hypot(this.pointer.vx, this.pointer.vy);
+
+    if (this.shakeMag > 0) this.shakeMag = Math.max(0, this.shakeMag - dt * 22);
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.damageFlash > 0) this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
+
+    if (this.paused) {
+      this.pointer.prevX = this.pointer.x;
+      this.pointer.prevY = this.pointer.y;
+      this.audio.silenceContinuous();
+      return;
+    }
+
+    // BONUS GAME LOOP
+    if (this.activeBonus) {
+      const steerX = this.pointer.inside
+        ? Math.max(-1, Math.min(1, (this.pointer.x / Math.max(1, this.world.width) - 0.5) * 2))
+        : 0;
+      const steerY = this.pointer.inside
+        ? Math.max(-1, Math.min(1, (this.pointer.y / Math.max(1, this.world.height) - 0.5) * 2))
+        : 0;
+
+      const audioEvents = this.activeBonus.update(
+        dt,
+        {
+          steerX,
+          steerY,
+          pointerX: this.pointer.x,
+          pointerY: this.pointer.y,
+          pointerSpeed: this.pointer.speed,
+          pointerDown: this.pointer.down,
+          leftKey: this.keys.left,
+          rightKey: this.keys.right,
+          upKey: this.keys.up,
+          downKey: this.keys.down,
+          actionKey: this.keys.space,
+        },
+        this.world.width,
+        this.world.height
+      );
+
+      this.pointer.prevX = this.pointer.x;
+      this.pointer.prevY = this.pointer.y;
+      this.audio.updateBonusAudio(dt, audioEvents);
+
+      if (this.elapsed - this.lastHudPush > 0.08) {
+        this.lastHudPush = this.elapsed;
+        this.callbacks.onBonusHudUpdate(this.activeBonus.getHudInfo());
+      }
+      return;
+    }
+
+    const level = this.currentLevel;
+
+    // 18-second Heavy Plow Truck cooldown
+    if (this.plowCooldown > 0) {
+      this.plowCooldown = Math.max(0, this.plowCooldown - dt);
+    }
+
+    // Heater 5-second OFF cooldown -> refills to 7s ON
+    if (this.thermalCooldown > 0) {
+      this.thermalCooldown = Math.max(0, this.thermalCooldown - dt);
+      if (this.thermalCooldown === 0) {
+        this.thermalFuel = THERMAL_ON_DURATION;
+        this.audio.playChime(1.05);
+        this.callbacks.onToast('🔥 Heater ready — 7s of high-power fire!');
+      }
+    }
+
+    // Salt Shaker reload wait -> refills to 10s supply
+    if (this.saltReloadTimer > 0) {
+      this.saltReloadTimer = Math.max(0, this.saltReloadTimer - dt);
+      if (this.saltReloadTimer === 0) {
+        this.saltSupply = SALT_SHAKER_CYCLE;
+        this.audio.playChime(0.95);
+        this.callbacks.onToast('🧂 Salt Shaker reloaded!');
+      }
+    }
+
+    // 10-second Super Slow-Mo timer for monsters
+    if (this.monsterSlowTimer > 0) {
+      this.monsterSlowTimer = Math.max(0, this.monsterSlowTimer - dt);
+    }
+
+    // Weather spawning & gusts
+    this.weather.update(dt, level, this.world, this.zenMode);
+
+    // Apply player tool (with Heater 7s/5s & Salt 10s/reload availability!)
+    const toolRes = applyTool(
+      this.activeTool,
+      this.pointer,
+      this.world,
+      this.entities.monsters,
+      dt,
+      {
+        thermalReady: this.thermalCooldown <= 0 && this.thermalFuel > 0,
+        saltReady: this.saltReloadTimer <= 0 && this.saltSupply > 0,
+      }
+    );
+
+    // Drain Heater fuel when firing (7s ON -> 5s OFF!)
+    if (toolRes.thermalActive && this.thermalCooldown <= 0) {
+      this.thermalFuel = Math.max(0, this.thermalFuel - dt);
+      if (this.thermalFuel <= 0) {
+        this.thermalCooldown = THERMAL_OFF_COOLDOWN;
+        this.audio.playMeltSizzle();
+        this.callbacks.onToast('🔥 Heater ran 7s — cooling OFF for 5 seconds!');
+      }
+    }
+
+    // Drain Salt Shaker supply every 10s -> reload wait!
+    if (toolRes.saltSprinkled && this.saltReloadTimer <= 0) {
+      this.saltSupply = Math.max(0, this.saltSupply - dt);
+      if (this.saltSupply <= 0) {
+        this.saltReloadTimer = SALT_RELOAD_WAIT;
+        this.audio.playSaltShake();
+        this.callbacks.onToast('🧂 Salt empty — waiting for salt to load into shaker...');
+      }
+    }
+
+    // Entities & crazy spinning slow-mo snowball (uses pointer.prev -> pointer.x before updating prev!)
+    const entRes = this.entities.update(
+      dt,
+      level,
+      this.world,
+      this.weather.windX,
+      this.pointer,
+      this.zenMode,
+      this.invulnTimer > 0,
+      this.monsterSlowTimer > 0 ? 0.22 : 1.0
+    );
+
+    this.pointer.prevX = this.pointer.x;
+    this.pointer.prevY = this.pointer.y;
+
+    if (entRes.magicSnowballHit) {
+      this.monsterSlowTimer = MONSTER_SLOW_DURATION;
+      this.score += 500 * this.combo;
+      this.audio.playChime(1.45);
+      this.audio.playWhoosh();
+      this.callbacks.onToast('⏱ CRAZY SNOWBALL HIT! All monsters slowed for 10 seconds!');
+    }
+
+    // Heightfield physics & particles
+    const fieldRes = this.world.stepHeightfields(dt, this.weather.windX, this.weather.freezingSnap);
+    const offScreenSnow = this.world.stepParticles(dt, this.weather.windX, level.heavyRatio);
+
+    // Audio
+    const totalRemoved =
+      toolRes.snowRemoved +
+      fieldRes.saltMelted * 0.5 +
+      entRes.rcSnowRemoved * 0.4 +
+      entRes.truckSnowRemoved * 0.5;
+
+    this.audio.updateContinuous(
+      dt,
+      this.activeTool,
+      totalRemoved,
+      this.pointer.speed,
+      this.weather.windX,
+      toolRes.blowerActive,
+      toolRes.thermalActive,
+      toolRes.saltSprinkled
+    );
+
+    if (toolRes.iceHit) this.audio.playIceClink();
+    if (toolRes.iceShattered > 0.25) this.audio.playIceShatter();
+    if (toolRes.iceMelted > 0.1 || fieldRes.saltMelted > 0.45) this.audio.playMeltSizzle();
+    if (fieldRes.newlyCleared > 0) {
+      this.audio.playChime(1.12);
+      this.score += fieldRes.newlyCleared * 250 * this.combo;
+    }
+    if (toolRes.monstersDefeated > 0) {
+      this.audio.playChime(1.38);
+      this.score += toolRes.monstersDefeated * 350 * this.combo;
+    }
+    if (entRes.yetiStomp) {
+      this.shakeMag = Math.max(this.shakeMag, 6.5);
+      this.audio.playThud();
+    }
+
+    // Player monster hit handling (Large = instant death, Small = 3 hits to die!)
+    if (!this.zenMode && !this.ended) {
+      if (entRes.largeMonsterKill) {
+        this.hp = 0;
+        this.damageFlash = 1;
+        this.shakeMag = 14;
+        this.audio.playThud();
+        this.ended = true;
+        this.paused = true;
+        this.pushHud();
+        this.callbacks.onShiftEnd(
+          false,
+          level,
+          this.score,
+          `You were taken out in 1 hit by ${entRes.largeMonsterKill}! Keep large monsters at range or flatten them with the Heavy Plow Truck.`
+        );
+        return;
+      } else if (entRes.smallMonsterHit) {
+        this.hp = Math.max(0, this.hp - 1);
+        this.invulnTimer = 1.4;
+        this.damageFlash = 0.85;
+        this.shakeMag = 9;
+        this.audio.playThud();
+        if (this.hp <= 0) {
+          this.ended = true;
+          this.paused = true;
+          this.pushHud();
+          this.callbacks.onShiftEnd(
+            false,
+            level,
+            this.score,
+            `You took 3 hits from smaller frost monsters (final blow: ${entRes.smallMonsterHit})! Dodge their glowing attacks and sweep them off the ledges.`
+          );
+          return;
+        } else {
+          this.callbacks.onToast(
+            `Hit by ${entRes.smallMonsterHit}! ${this.hp} ${this.hp === 1 ? 'heart' : 'hearts'} left!`
+          );
+        }
+      }
+    }
+
+    const gainedSnow =
+      toolRes.snowRemoved +
+      fieldRes.saltMelted +
+      offScreenSnow * 1.4 +
+      entRes.rcSnowRemoved +
+      entRes.truckSnowRemoved;
+
+    if (gainedSnow > 0.25) {
+      this.comboTimer = 1.7;
+      this.score += Math.round(gainedSnow * 1.6 * this.combo);
+      this.combo = Math.min(8, this.combo + dt * 0.45);
+    } else {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) {
+        this.combo = Math.max(1, this.combo - dt * 2.2);
+      }
+    }
+    if (entRes.ambientBonus > 0) {
+      this.score += entRes.ambientBonus;
+    }
+
+    if (!this.zenMode && !this.ended) {
+      this.timeRemaining = Math.max(0, this.timeRemaining - dt);
+      const { load } = this.world.computeSnowLoad();
+
+      if (load >= 1.0) {
+        this.ended = true;
+        this.paused = true;
+        this.callbacks.onShiftEnd(false, level, this.score);
+      } else if (this.timeRemaining <= 0) {
+        this.ended = true;
+        this.paused = true;
+        this.recordWin(level.id, this.score);
+        this.audio.playChime(1.25);
+        this.callbacks.onShiftEnd(true, level, this.score);
+      }
+    }
+
+    if (this.elapsed - this.lastHudPush > 0.065) {
+      this.lastHudPush = this.elapsed;
+      this.pushHud();
+    }
+  }
+
+  private render(): void {
+    if (this.activeBonus) {
+      this.activeBonus.render(this.ctx, this.world.width, this.world.height, this.sprites);
+      return;
+    }
+
+    const level = this.currentLevel;
+    const dawnProgress =
+      level.dawnFinish && !this.zenMode
+        ? Math.max(0, Math.min(1, (18 - this.timeRemaining) / 18))
+        : 0;
+
+    const shakeX = this.shakeMag > 0 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
+    const shakeY = this.shakeMag > 0 ? (Math.random() - 0.5) * this.shakeMag * 2 : 0;
+
+    this.renderer.render(this.ctx, {
+      world: this.world,
+      level,
+      sprites: this.sprites,
+      snowmen: this.entities.snowmen,
+      rcPlows: this.entities.rcPlows,
+      plowTruck: this.entities.plowTruck,
+      ambientVehicle: this.entities.ambientVehicle,
+      monsters: this.entities.monsters,
+      projectiles: this.entities.projectiles,
+      magicSnowball: this.entities.magicSnowball,
+      monsterSlowTimer: this.monsterSlowTimer,
+      thermalCooldown: this.thermalCooldown,
+      thermalFuel: this.thermalFuel,
+      saltReloadTimer: this.saltReloadTimer,
+      pointer: this.pointer,
+      activeTool: this.activeTool,
+      windX: this.weather.windX,
+      blizzardIntensity: this.weather.blizzardIntensity,
+      dawnProgress,
+      damageFlash: this.damageFlash,
+      invulnTimer: this.invulnTimer,
+      shakeX,
+      shakeY,
+      time: this.elapsed,
+    });
+  }
+
+  private pushHud(): void {
+    const weatherDisp = this.weather.getWeatherDisplay();
+    const { load, iceRatio } = this.world.computeSnowLoad();
+    this.callbacks.onHudUpdate({
+      levelId: this.currentLevel.id,
+      levelName: `${this.currentLevel.id}. ${this.currentLevel.name}`,
+      weatherIcon: weatherDisp.icon,
+      weatherLabel: weatherDisp.label,
+      fallRateTag: weatherDisp.rateTag,
+      timeRemaining: this.timeRemaining,
+      loadPct: Math.min(100, Math.round(load * 100)),
+      icePct: Math.min(100, Math.round(iceRatio * 100)),
+      score: Math.round(this.score),
+      combo: Math.floor(this.combo),
+      hp: this.hp,
+      maxHp: PLAYER_MAX_HP,
+      monsterSlowTimer: this.monsterSlowTimer,
+      zenMode: this.zenMode,
+      activeTool: this.activeTool,
+      unlockedTools: this.getUnlockedTools(),
+      rcPlowsRemaining: this.entities.rcPlowsRemaining,
+      thermalFuel: this.thermalFuel,
+      thermalCooldown: this.thermalCooldown,
+      saltSupply: this.saltSupply,
+      saltReloadTimer: this.saltReloadTimer,
+      plowTruckVisible: this.currentLevel.allowPlowTruck || this.zenMode,
+      plowTruckCooldown: this.plowCooldown,
+      plowTruckMaxCooldown: PLOW_TRUCK_COOLDOWN_SEC,
+      audioUnlocked: this.audio.unlocked,
+      audioMuted: this.audio.muted,
+    });
+  }
+
+  private resize(preserveSnow: boolean): void {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.canvas.width = Math.floor(w * dpr);
+    this.canvas.height = Math.floor(h * dpr);
+    this.canvas.style.width = `${w}px`;
+    this.canvas.style.height = `${h}px`;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    this.world.buildLedges(this.currentLevel.ledges, w, h, preserveSnow);
+    this.entities.repositionForResize(this.world);
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', () => this.resize(true));
+
+    const unlockAudio = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('#btn-audio')) return;
+      if (!this.audio.unlocked) {
+        this.audio.unlockFromGesture();
+        this.pushHud();
+      } else {
+        this.audio.unlockFromGesture();
+      }
+    };
+    window.addEventListener('pointerdown', unlockAudio, { capture: true });
+    window.addEventListener('touchstart', unlockAudio, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockAudio, { capture: true });
+
+    const TOUCH_FINGER_OFFSET_Y = 34;
+
+    const updateCoords = (clientX: number, clientY: number, isTouch: boolean) => {
+      const rect = this.canvas.getBoundingClientRect();
+      this.pointer.isTouch = isTouch;
+      this.pointer.x = clientX - rect.left;
+      // Offset tool slightly ABOVE fingertip during snow-raking so thumb never hides snow/ice/curves!
+      const yOffset = isTouch && !this.activeBonus ? TOUCH_FINGER_OFFSET_Y : 0;
+      this.pointer.y = Math.max(10, clientY - rect.top - yOffset);
+      this.pointer.inside = true;
+    };
+
+    this.canvas.addEventListener('pointerdown', (e) => {
+      const isTouch = e.pointerType === 'touch';
+      updateCoords(e.clientX, e.clientY, isTouch);
+      this.pointer.prevX = this.pointer.x;
+      this.pointer.prevY = this.pointer.y;
+      this.pointer.down = true;
+
+      if (this.activeBonus && !this.paused) {
+        this.activeBonus.onActionClick(this.pointer.x, this.pointer.y, this.world.width, this.world.height);
+        return;
+      }
+
+      if (this.activeTool === 'rcplow' && !this.paused) {
+        const res = this.entities.deployRcPlow(this.pointer.x, this.pointer.y, this.world);
+        if (res === 'deployed') {
+          this.audio.playChime(0.95);
+          this.callbacks.onToast(
+            `Mini RC Plow deployed! (${this.entities.rcPlowsRemaining} left this shift)`
+          );
+          this.pushHud();
+        } else if (res === 'empty') {
+          this.callbacks.onToast('All 3 Mini RC Plows used for this shift!');
+        } else {
+          this.callbacks.onToast('Tap closer to any ledge to deploy a Mini RC Plow!');
+        }
+      }
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      const isTouch = e.pointerType === 'touch';
+      if (isTouch && !this.pointer.down) return;
+      updateCoords(e.clientX, e.clientY, isTouch);
+    });
+
+    const handlePointerRelease = (e: PointerEvent) => {
+      this.pointer.down = false;
+      // On touchscreens (iPhone), lifting your finger hides the cursor & shields you from parked-cursor monster hits!
+      if (e.pointerType === 'touch') {
+        this.pointer.inside = false;
+      }
+    };
+    window.addEventListener('pointerup', handlePointerRelease);
+    window.addEventListener('pointercancel', handlePointerRelease);
+
+    this.canvas.addEventListener('pointerleave', () => {
+      this.pointer.inside = false;
+      this.pointer.down = false;
+    });
+
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.paused || this.activeBonus) return;
+        const unlocked = this.getUnlockedTools();
+        if (unlocked.length <= 1) return;
+        const curIdx = unlocked.indexOf(this.activeTool);
+        const nextIdx = (curIdx + (e.deltaY > 0 ? 1 : -1) + unlocked.length) % unlocked.length;
+        this.selectTool(unlocked[nextIdx]);
+      },
+      { passive: true }
+    );
+
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'a' || e.key === 'ArrowLeft') this.keys.left = true;
+      if (k === 'd' || e.key === 'ArrowRight') this.keys.right = true;
+      if (k === 'w' || e.key === 'ArrowUp') this.keys.up = true;
+      if (k === 's' || e.key === 'ArrowDown') this.keys.down = true;
+      if (e.code === 'Space') {
+        this.keys.space = true;
+        if (this.activeBonus && !this.paused) {
+          e.preventDefault();
+          this.activeBonus.onActionClick(
+            this.world.width * 0.5,
+            this.world.height * 0.5,
+            this.world.width,
+            this.world.height
+          );
+          return;
+        }
+      }
+
+      if (this.activeBonus) {
+        if (k === 'r') this.activeBonus.reset();
+        return;
+      }
+
+      if (e.key >= '1' && e.key <= '6') {
+        const tool = TOOLS[Number(e.key) - 1];
+        if (tool) this.selectTool(tool.id);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        this.summonPlowTruck();
+      } else if (k === 'r') {
+        this.loadLevel(this.levelIndex, false);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'a' || e.key === 'ArrowLeft') this.keys.left = false;
+      if (k === 'd' || e.key === 'ArrowRight') this.keys.right = false;
+      if (k === 'w' || e.key === 'ArrowUp') this.keys.up = false;
+      if (k === 's' || e.key === 'ArrowDown') this.keys.down = false;
+      if (e.code === 'Space') this.keys.space = false;
+    });
+  }
+
+  private loadProgress(): void {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as ProgressData;
+      if (Array.isArray(parsed.completedLevels)) {
+        this.progress = parsed;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  private recordWin(levelId: number, score: number): void {
+    if (!this.progress.completedLevels.includes(levelId)) {
+      this.progress.completedLevels.push(levelId);
+    }
+    const prev = this.progress.bestScores[levelId] ?? 0;
+    if (score > prev) {
+      this.progress.bestScores[levelId] = score;
+    }
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.progress));
+    } catch {
+      // ignore
+    }
+  }
+}
