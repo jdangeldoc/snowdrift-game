@@ -4,7 +4,7 @@ export const LEVELS: LevelDef[] = [
   {
     id: 1,
     name: 'Quiet Window',
-    subtitle: 'Quick gentle warm-up! Sweep the soft powder clean in one silky pass.',
+    subtitle: 'Quick gentle warm-up! Sweep the soft powder clean with your Broom.',
     durationSec: 22,
     snowRate: 48,
     flakeMass: 2.1,
@@ -74,7 +74,7 @@ export const LEVELS: LevelDef[] = [
   {
     id: 3,
     name: 'Corner Café',
-    subtitle: 'Freezing sleet forms cyan black ice! Salt (3) melts ICE only; Rake clears SNOW.',
+    subtitle: 'Freezing sleet forms cyan black ice! Salt (3) melts ICE fast & takes a little snow.',
     durationSec: 60,
     snowRate: 118,
     flakeMass: 3.0,
@@ -86,7 +86,7 @@ export const LEVELS: LevelDef[] = [
     monsters: {},
     allowPlowTruck: false,
     unlockedTools: ['rake', 'shovel', 'salt'],
-    unlockMessage: 'Unlocked Salt Shaker (3) — melts ICE fast (leaves snow for Rake/Shovel)!',
+    unlockMessage: 'Unlocked Salt Shaker (3) — melts ICE super fast & nibbles a little snow!',
     ledges: [
       {
         id: 'cafe-awning',
@@ -126,7 +126,7 @@ export const LEVELS: LevelDef[] = [
   {
     id: 4,
     name: 'Main St. Bus Stop',
-    subtitle: 'Heavy sleet, Blower (4) for snow & Heavy Plow Truck (1 per 18s)! Midpoint ahead!',
+    subtitle: 'Heavy sleet, Blower (4) & Plow Truck (1 per 18s)! Midpoint ahead!',
     durationSec: 68,
     snowRate: 140,
     flakeMass: 3.2,
@@ -139,7 +139,7 @@ export const LEVELS: LevelDef[] = [
     ambientVehicle: 'bus',
     allowPlowTruck: true,
     unlockedTools: ['rake', 'shovel', 'salt', 'blower'],
-    unlockMessage: 'Unlocked Air Blower (4) + Plow Truck (Space, 1 per 18s)! Dodge Frost Gremlin attacks!',
+    unlockMessage: 'Unlocked Air Blower (4) + Plow Truck (Space, 1 per 18s)! Watch for Secret Cave rocks!',
     ledges: [
       {
         id: 'bus-shelter',
@@ -166,23 +166,24 @@ export const LEVELS: LevelDef[] = [
       },
     ],
   },
+  // === LEVELS 5-8: Past Midpoint — 20% slower pace, Snownado, Helper, Crazy Snowball, Secret Cave ===
   {
     id: 5,
     name: 'Windy Bridge',
-    subtitle: 'Arched high bridge spans! Guide your tool up & down the curves. Only 3 RC Plows!',
+    subtitle: 'Arched spans, lethal Snownado, Little Helper & Secret Cave! (20% calmer pace)',
     durationSec: 72,
-    snowRate: 165,
-    flakeMass: 3.4,
+    snowRate: 132, // 20% slower past midpoint
+    flakeMass: 3.2,
     heavyRatio: 0.36,
     sleetChance: 0.48,
     initialIcePatches: 2,
-    blizzardFreq: 1.4,
-    windStrength: 250,
-    monsters: { gremlinInterval: 8.0, wraithInterval: 13 },
+    blizzardFreq: 1.12,
+    windStrength: 200,
+    monsters: { gremlinInterval: 9.6, wraithInterval: 15.5 },
     ambientVehicle: 'car',
     allowPlowTruck: true,
     unlockedTools: ['rake', 'shovel', 'salt', 'blower', 'rcplow'],
-    unlockMessage: 'Unlocked Mini RC Plow (5 — 3 per level)! Follow the high arched bridge spans!',
+    unlockMessage: 'Unlocked Mini RC Plow (5 — 3 left)! Tap the Helper icon & DODGE the lethal Snownado!',
     ledges: [
       {
         id: 'bridge-arch-l',
@@ -223,22 +224,22 @@ export const LEVELS: LevelDef[] = [
   {
     id: 6,
     name: 'Frostbite Alley',
-    subtitle: 'Wavy upper rooftops! Avoid small monster hits (3 hits = death) while clearing ice.',
+    subtitle: 'Wavy rooftops, Snownado sweeps, clickable Helper & Secret Cave rocks!',
     durationSec: 78,
-    snowRate: 175,
-    flakeMass: 3.5,
+    snowRate: 140, // 20% slower past midpoint
+    flakeMass: 3.3,
     heavyRatio: 0.44,
     sleetChance: 0.65,
     initialIcePatches: 3,
-    blizzardFreq: 1.0,
-    windStrength: 165,
+    blizzardFreq: 0.8,
+    windStrength: 132,
     monsters: {
-      gremlinInterval: 6.2,
-      wraithInterval: 9.2,
+      gremlinInterval: 7.5,
+      wraithInterval: 11.2,
     },
     allowPlowTruck: true,
     unlockedTools: ['rake', 'shovel', 'salt', 'blower', 'rcplow'],
-    unlockMessage: 'Trace the curved upper rooftops up & down! Watch your 3 hearts against monsters!',
+    unlockMessage: 'Watch for the Snownado dropping from top roofs & tap the Little Sweeper Helper!',
     ledges: [
       {
         id: 'alley-high-wave',
@@ -280,25 +281,25 @@ export const LEVELS: LevelDef[] = [
   {
     id: 7,
     name: 'Mountain Depot',
-    subtitle: 'Domed depot canopy + LETHAL Yeti & Storm Elemental! Heater (6) melts ice steadily.',
+    subtitle: 'Domed depot canopy, Snownado, Yeti & blazing Heater (6: 7s ON / 5s OFF)!',
     durationSec: 82,
-    snowRate: 210,
-    flakeMass: 3.8,
+    snowRate: 168, // 20% slower past midpoint
+    flakeMass: 3.6,
     heavyRatio: 0.64,
     sleetChance: 0.68,
     initialIcePatches: 3,
-    blizzardFreq: 1.25,
-    windStrength: 195,
+    blizzardFreq: 1.0,
+    windStrength: 156,
     monsters: {
-      gremlinInterval: 7.2,
-      wraithInterval: 10.5,
-      yetiInterval: 18,
-      elementalInterval: 17,
+      gremlinInterval: 8.8,
+      wraithInterval: 12.6,
+      yetiInterval: 21.5,
+      elementalInterval: 20.5,
     },
     ambientVehicle: 'train',
     allowPlowTruck: true,
     unlockedTools: ['rake', 'shovel', 'salt', 'blower', 'rcplow', 'thermal'],
-    unlockMessage: 'Unlocked Heater (6)! DANGER: Large monsters (Yeti / Elemental) kill in 1 hit!',
+    unlockMessage: 'Unlocked Heater (6 — 7s ON / 5s OFF)! Dodge lethal Snownados & large monsters!',
     ledges: [
       {
         id: 'depot-canopy',
@@ -329,26 +330,27 @@ export const LEVELS: LevelDef[] = [
   {
     id: 8,
     name: 'Whiteout Finale',
-    subtitle: 'Curved skyline roofs, lethal Yetis, black ice & extreme blizzards — hold until dawn!',
+    subtitle: 'Survive Snownados & storms — then use the BROOM (1) to sweep the final dawn frost to win!',
     durationSec: 90,
-    snowRate: 245,
-    flakeMass: 4.0,
+    snowRate: 196, // 20% slower past midpoint
+    flakeMass: 3.8,
     heavyRatio: 0.58,
     sleetChance: 0.8,
     initialIcePatches: 4,
-    blizzardFreq: 1.6,
-    windStrength: 265,
+    blizzardFreq: 1.28,
+    windStrength: 212,
     monsters: {
-      gremlinInterval: 5.8,
-      wraithInterval: 9.2,
-      yetiInterval: 18,
-      elementalInterval: 16,
+      gremlinInterval: 7.0,
+      wraithInterval: 11.2,
+      yetiInterval: 21.5,
+      elementalInterval: 19.5,
     },
     ambientVehicle: 'bus',
     allowPlowTruck: true,
     unlockedTools: ['rake', 'shovel', 'salt', 'blower', 'rcplow', 'thermal'],
-    unlockMessage: 'FINAL STORM — trace the high curves, dodge lethal monsters & survive until dawn!',
+    unlockMessage: 'FINAL STORM — survive until sunrise, then finish the last sweep with the BROOM (1)!',
     dawnFinish: true,
+    broomFinishRequired: true,
     ledges: [
       {
         id: 'town-roof-l',

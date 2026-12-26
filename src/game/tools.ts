@@ -4,11 +4,11 @@ import type { SnowWorld } from './snow';
 export const TOOLS: ToolDef[] = [
   {
     id: 'rake',
-    name: 'Sweeper',
+    name: 'Broom',
     sprite: './sprites/tool_rake.png',
     key: '1',
     unlockLevel: 1,
-    description: 'Clears accumulated SNOW smoothly. Blocked by cyan ice!',
+    description: 'Clears SNOW smoothly, opens Secret Caves & finishes Level 8!',
     radius: 56,
     color: '#e2e8f0',
   },
@@ -28,7 +28,7 @@ export const TOOLS: ToolDef[] = [
     sprite: './sprites/tool_salt.png',
     key: '3',
     unlockLevel: 3,
-    description: 'Melts cyan ICE fast! Reloads salt every 10s. Does NOT clear snow.',
+    description: 'Melts lots of cyan ICE fast & nibbles a little snow! Reloads every 10s.',
     radius: 54,
     color: '#fbbf24',
   },
@@ -303,28 +303,31 @@ export function applyTool(
             );
           }
         } else if (toolId === 'salt') {
-          // SALT: Melts ICE ONLY (never removes accumulated snow)
-          ledge.salt[i] = Math.min(1, ledge.salt[i] + 4.8 * stepDt * falloff * boost);
-          ledge.wetness[i] = Math.max(0, ledge.wetness[i] - 3.5 * stepDt * falloff);
-          if (ledge.ice[i] > 0.05) {
-            const meltIce = Math.min(ledge.ice[i], 54 * stepDt * falloff * boost);
-            ledge.ice[i] -= meltIce;
-            result.iceMelted += meltIce;
-            result.snowRemoved += meltIce;
+          // SALT: Melts MORE ice super fast, plus takes off a little snow!
+          ledge.salt[i] = Math.min(1, ledge.salt[i] + 5.2 * stepDt * falloff * boost);
+          ledge.wetness[i] = Math.max(0, ledge.wetness[i] - 3.8 * stepDt * falloff);
+          const meltIce = Math.min(ledge.ice[i], 76 * stepDt * falloff * boost);
+          const meltPow = Math.min(ledge.powder[i], 9.5 * stepDt * falloff * boost);
+          const meltPack = Math.min(ledge.packed[i], 5.0 * stepDt * falloff * boost);
+          ledge.ice[i] -= meltIce;
+          ledge.powder[i] -= meltPow;
+          ledge.packed[i] -= meltPack;
+          const removed = meltIce + meltPow + meltPack;
+          result.iceMelted += meltIce;
+          result.snowRemoved += removed;
 
-            if (meltIce > 0.04 && Math.random() < 0.42) {
-              world.spawnParticle(
-                cx,
-                surfaceY - 2,
-                (Math.random() - 0.5) * 55,
-                -45 - Math.random() * 55,
-                2.6 + Math.random() * 2,
-                'fizz',
-                0.55,
-                0,
-                0.2
-              );
-            }
+          if (removed > 0.04 && Math.random() < 0.44) {
+            world.spawnParticle(
+              cx,
+              surfaceY - 2,
+              (Math.random() - 0.5) * 55,
+              -45 - Math.random() * 55,
+              2.6 + Math.random() * 2,
+              meltIce > 0.02 ? 'fizz' : 'steam',
+              0.55,
+              0,
+              0.2
+            );
           }
         } else if (toolId === 'blower') {
           if (ledge.ice[i] > 0.6) {

@@ -8,7 +8,11 @@ import type {
   PlowTruckState,
   PointerState,
   RcPlowState,
+  SecretCaveState,
   SnowmanState,
+  SnownadoState,
+  SweeperHelperState,
+  ToolId,
 } from './types';
 import type { SnowWorld } from './snow';
 
@@ -17,11 +21,15 @@ export const MAX_RC_PLOWS_PER_LEVEL = 3;
 export interface EntityStepEvents {
   rcSnowRemoved: number;
   truckSnowRemoved: number;
+  helperSnowRemoved: number;
   ambientBonus: number;
   yetiStomp: boolean;
   smallMonsterHit: string | null;
   largeMonsterKill: string | null;
+  snownadoKill: boolean;
+  snownadoSpawned: boolean;
   magicSnowballHit: boolean;
+  secretCaveEntered: boolean;
 }
 
 export class EntityManager {
@@ -55,6 +63,45 @@ export class EntityManager {
     trail: [],
   };
 
+  snownado: SnownadoState = {
+    active: false,
+    x: 0,
+    y: -120,
+    targetX: 0,
+    targetY: 0,
+    pathOrder: [],
+    pathStep: 0,
+    sweepDir: 1,
+    phase: 'entering',
+    radius: 34,
+    height: 155,
+    spinPhase: 0,
+  };
+
+  helper: SweeperHelperState = {
+    mode: 'hidden',
+    bellX: 0,
+    bellY: 0,
+    bellTimer: 0,
+    x: 0,
+    y: 0,
+    ledgeIndex: 0,
+    dir: 1,
+    life: 0,
+    maxLife: 14,
+    animPhase: 0,
+  };
+
+  secretCave: SecretCaveState = {
+    visible: false,
+    x: 0,
+    y: 0,
+    radius: 44,
+    sweepProgress: 0,
+    entered: false,
+    pulsePhase: 0,
+  };
+
   private nextId = 1;
   private gremlinTimer = 3;
   private wraithTimer = 6;
@@ -62,6 +109,9 @@ export class EntityManager {
   private elementalTimer = 12;
   private ambientTimer = 8;
   private snowballSpawnTimer = 5;
+  private snownadoSpawnTimer = 10;
+  private helperSpawnTimer = 8;
+  private caveSpawnTimer = 10;
 
   resetForLevel(level: LevelDef, world: SnowWorld): void {
     this.snowmen = [];
@@ -73,6 +123,11 @@ export class EntityManager {
     this.ambientVehicle = null;
     this.magicSnowball.active = false;
     this.magicSnowball.trail = [];
+    this.snownado.active = false;
+    this.helper.mode = 'hidden';
+    this.secretCave.visible = false;
+    this.secretCave.sweepProgress = 0;
+    this.secretCave.entered = false;
 
     this.gremlinTimer = level.monsters.gremlinInterval ? Math.min(3.5, level.monsters.gremlinInterval * 0.5) : 999;
     this.wraithTimer = level.monsters.wraithInterval ? Math.min(6.0, level.monsters.wraithInterval * 0.6) : 999;
@@ -81,8 +136,14 @@ export class EntityManager {
       ? Math.min(8.5, level.monsters.elementalInterval * 0.55)
       : 999;
     this.ambientTimer = 7;
-    // Crazy spinning slow-mo snowball appears on the last 4 levels (Levels 5, 6, 7, 8)!
-    this.snowballSpawnTimer = level.id >= 5 ? 4.2 : 9999;
+
+    // Last 4 levels (5, 6, 7, 8): Crazy Slow-Mo Snowball & Clickable Sweeper Helper!
+    // Snownado starts at Level 4 (Midpoint) through Level 8; Secret Cave rocks pop up on Levels 3–8!
+    const isLate = level.id >= 5;
+    this.snowballSpawnTimer = isLate ? 4.8 : 9999;
+    this.snownadoSpawnTimer = isLate ? 9.0 : level.id === 4 ? 15.0 : 9999;
+    this.helperSpawnTimer = isLate ? 6.5 : 9999;
+    this.caveSpawnTimer = level.id >= 3 ? (isLate ? 8.0 : 11.5) : 9999;
 
     world.ledges.forEach((ledge, idx) => {
       if (ledge.config.snowmanX !== undefined) {
@@ -112,6 +173,66 @@ export class EntityManager {
       const ledge = world.ledges[this.plowTruck.ledgeIndex];
       if (ledge) this.plowTruck.y = ledge.y;
     }
+    if (this.secretCave.visible && world.ledges.length > 0) {
+      const bot = this.getLowestLedge(world);
+      this.secretCave.x = this.getCaveAnchorX(bot);
+      this.secretCave.y = world.getBaseYAtX(bot, this.secretCave.x);
+    }
+  }
+
+  private getCaveAnchorX(bot: { x: number; width: number; config: { snowmanX?: number } }): number {
+    const pad = Math.min(bot.width * 0.14, 102);
+    // Avoid overlapping a snowman placed near the left edge (e.g. Level 7 Mountain Depot)
+    if (bot.config.snowmanX !== undefined && bot.config.snowmanX < 0.35) {
+      return bot.x + bot.width - pad;
+    }
+    return bot.x + pad;
+  }
+
+  clearHazardsForDawn(): void {
+    this.monsters = [];
+    this.projectiles = [];
+    this.snownado.active = false;
+  }
+
+  private getLowestLedge(world: SnowWorld) {
+    let lowest = world.ledges[0];
+    for (const l of world.ledges) {
+      if (l.y > lowest.y) lowest = l;
+    }
+    return lowest;
+  }
+
+  /** Called on pointerdown — checks if player clicked the glowing Helper Bell! */
+  tryActivateHelper(x: number, y: number, world: SnowWorld): boolean {
+    if (this.helper.mode !== 'bell') return false;
+    const dist = Math.hypot(x - this.helper.bellX, y - this.helper.bellY);
+    if (dist > 58) return false;
+
+    this.helper.mode = 'active';
+    this.helper.life = 15;
+    this.helper.maxLife = 15;
+    this.helper.ledgeIndex = 0;
+    const ledge = world.ledges[0];
+    this.helper.x = ledge ? ledge.x + ledge.width * 0.5 : x;
+    this.helper.y = ledge ? world.getBaseYAtX(ledge, this.helper.x) : y;
+    this.helper.dir = 1;
+    this.helper.animPhase = 0;
+
+    for (let k = 0; k < 16; k++) {
+      world.spawnParticle(
+        this.helper.bellX,
+        this.helper.bellY,
+        (Math.random() - 0.5) * 180,
+        -60 - Math.random() * 120,
+        3.2,
+        'warmth',
+        0.75,
+        0,
+        0.1
+      );
+    }
+    return true;
   }
 
   deployRcPlow(x: number, y: number, world: SnowWorld): 'deployed' | 'empty' | 'miss' {
@@ -166,6 +287,31 @@ export class EntityManager {
     return true;
   }
 
+  private spawnSnownado(world: SnowWorld): void {
+    if (world.ledges.length === 0) return;
+    // Order ledges strictly from highest roof (smallest Y) down to lowest bottom ledge!
+    const order = world.ledges
+      .map((l, idx) => ({ idx, y: l.y }))
+      .sort((a, b) => a.y - b.y)
+      .map((item) => item.idx);
+
+    const first = world.ledges[order[0]];
+    this.snownado = {
+      active: true,
+      x: first.x + 12,
+      y: -40,
+      targetX: first.x + 12,
+      targetY: world.getBaseYAtX(first, first.x + 12),
+      pathOrder: order,
+      pathStep: 0,
+      sweepDir: 1,
+      phase: 'entering',
+      radius: 32,
+      height: 150,
+      spinPhase: 0,
+    };
+  }
+
   private spawnMagicSnowball(world: SnowWorld): void {
     const fromLeft = Math.random() < 0.5;
     const y = world.height * (0.22 + Math.random() * 0.44);
@@ -190,6 +336,7 @@ export class EntityManager {
     world: SnowWorld,
     windX: number,
     pointer: PointerState,
+    activeTool: ToolId,
     zenMode: boolean,
     playerInvuln: boolean,
     monsterSlowScale: number
@@ -197,16 +344,237 @@ export class EntityManager {
     const events: EntityStepEvents = {
       rcSnowRemoved: 0,
       truckSnowRemoved: 0,
+      helperSnowRemoved: 0,
       ambientBonus: 0,
       yetiStomp: false,
       smallMonsterHit: null,
       largeMonsterKill: null,
+      snownadoKill: false,
+      snownadoSpawned: false,
       magicSnowballHit: false,
+      secretCaveEntered: false,
     };
 
-    const mDt = dt * monsterSlowScale;
+    // Levels past midpoint (Levels 5-8) run 20% slower!
+    const latePace = level.id >= 5 ? 0.8 : 1.0;
+    const mDt = dt * monsterSlowScale * latePace;
 
-    // 0. Super-fast Crazy Spinning Slow-Mo Snowball (Last 4 levels: Levels 5, 6, 7, 8!)
+    // 0A. SNOWNADO — Starts at top, sweeps across ALL roofs & down to bottom; LETHAL if hit!
+    if (level.id >= 4 && !zenMode && world.ledges.length > 0) {
+      if (!this.snownado.active) {
+        this.snownadoSpawnTimer -= dt;
+        if (this.snownadoSpawnTimer <= 0) {
+          this.spawnSnownado(world);
+          events.snownadoSpawned = true;
+          this.snownadoSpawnTimer = 22 + Math.random() * 7;
+        }
+      } else {
+        const sn = this.snownado;
+        sn.spinPhase += dt * 18;
+        const speed = 155 * latePace;
+
+        if (sn.phase === 'entering') {
+          const dy = sn.targetY - sn.y;
+          const step = Math.min(Math.abs(dy), 190 * dt);
+          sn.y += Math.sign(dy) * step;
+          if (Math.abs(sn.targetY - sn.y) < 4) {
+            sn.y = sn.targetY;
+            sn.phase = 'sweeping';
+          }
+        } else if (sn.phase === 'sweeping') {
+          const ledge = world.ledges[sn.pathOrder[sn.pathStep]];
+          if (ledge) {
+            sn.x += sn.sweepDir * speed * dt;
+            sn.y = world.getBaseYAtX(ledge, sn.x);
+
+            // Snownado dumps swirling drift snow & flings snow debris as it rips across the roof!
+            const col = Math.min(ledge.cols - 1, Math.max(0, Math.floor((sn.x - ledge.x) / ledge.colWidth)));
+            if (Math.random() < dt * 14) {
+              world.depositSnow(ledge, col, 1.8, false);
+            }
+            if (Math.random() < 0.75) {
+              world.spawnParticle(
+                sn.x + (Math.random() - 0.5) * 44,
+                sn.y - Math.random() * sn.height * 0.85,
+                Math.cos(sn.spinPhase) * 160,
+                -70 - Math.random() * 80,
+                2.5 + Math.random() * 2.5,
+                'spray',
+                0.75,
+                0,
+                0.6
+              );
+            }
+
+            const reachedEnd =
+              (sn.sweepDir === 1 && sn.x >= ledge.x + ledge.width - 12) ||
+              (sn.sweepDir === -1 && sn.x <= ledge.x + 12);
+
+            if (reachedEnd) {
+              sn.pathStep++;
+              if (sn.pathStep >= sn.pathOrder.length) {
+                sn.phase = 'exiting';
+              } else {
+                const nextLedge = world.ledges[sn.pathOrder[sn.pathStep]];
+                // Sweep from whichever end of the next roof is closest!
+                const distLeft = Math.abs(sn.x - nextLedge.x);
+                const distRight = Math.abs(sn.x - (nextLedge.x + nextLedge.width));
+                if (distLeft <= distRight) {
+                  sn.targetX = nextLedge.x + 14;
+                  sn.sweepDir = 1;
+                } else {
+                  sn.targetX = nextLedge.x + nextLedge.width - 14;
+                  sn.sweepDir = -1;
+                }
+                sn.targetY = world.getBaseYAtX(nextLedge, sn.targetX);
+                sn.phase = 'moving_to_next';
+              }
+            }
+          }
+        } else if (sn.phase === 'moving_to_next') {
+          const dx = sn.targetX - sn.x;
+          const dy = sn.targetY - sn.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < 10) {
+            sn.x = sn.targetX;
+            sn.y = sn.targetY;
+            sn.phase = 'sweeping';
+          } else {
+            const mv = Math.min(dist, 210 * latePace * dt);
+            sn.x += (dx / dist) * mv;
+            sn.y += (dy / dist) * mv;
+          }
+        } else if (sn.phase === 'exiting') {
+          sn.x += sn.sweepDir * 220 * dt;
+          if (sn.x < -120 || sn.x > world.width + 120) {
+            sn.active = false;
+          }
+        }
+
+        // LETHAL collision with player cursor inside the Snownado funnel!
+        if (sn.active && pointer.inside && !playerInvuln) {
+          const inY = pointer.y >= sn.y - sn.height * 0.9 && pointer.y <= sn.y + 12;
+          const funnelHalfW = sn.radius * (0.65 + Math.max(0, (sn.y - pointer.y) / sn.height) * 0.8);
+          if (inY && Math.abs(pointer.x - sn.x) <= funnelHalfW) {
+            events.snownadoKill = true;
+          }
+        }
+      }
+    }
+
+    // 0B. LITTLE SWEEPER HELPER (Clickable popup on last 4 levels: Levels 5, 6, 7, 8!)
+    if (level.id >= 5 && world.ledges.length > 0) {
+      if (this.helper.mode === 'hidden') {
+        this.helperSpawnTimer -= dt;
+        if (this.helperSpawnTimer <= 0) {
+          this.helper.mode = 'bell';
+          this.helper.bellTimer = 9.5;
+          this.helper.bellX = world.width * (0.22 + Math.random() * 0.56);
+          this.helper.bellY = world.height * (0.2 + Math.random() * 0.22);
+          this.helperSpawnTimer = 21 + Math.random() * 6;
+        }
+      } else if (this.helper.mode === 'bell') {
+        this.helper.bellTimer -= dt;
+        this.helper.animPhase += dt * 5;
+        if (this.helper.bellTimer <= 0) {
+          this.helper.mode = 'hidden';
+        }
+      } else if (this.helper.mode === 'active') {
+        this.helper.life -= dt;
+        this.helper.animPhase += dt * 11;
+        if (this.helper.life <= 0) {
+          this.helper.mode = 'hidden';
+        } else {
+          const ledge = world.ledges[this.helper.ledgeIndex] ?? world.ledges[0];
+          this.helper.x += this.helper.dir * 165 * dt;
+          this.helper.y = world.getBaseYAtX(ledge, this.helper.x);
+
+          // Helper cheerfully sweeps snowdrifts clean!
+          const minCol = Math.max(0, Math.floor((this.helper.x - 28 - ledge.x) / ledge.colWidth));
+          const maxCol = Math.min(ledge.cols - 1, Math.ceil((this.helper.x + 28 - ledge.x) / ledge.colWidth));
+          for (let c = minCol; c <= maxCol; c++) {
+            const tp = Math.min(ledge.powder[c], 75 * dt);
+            const tpk = Math.min(ledge.packed[c], 26 * dt);
+            ledge.powder[c] -= tp;
+            ledge.packed[c] -= tpk;
+            const tot = tp + tpk;
+            events.helperSnowRemoved += tot;
+            if (tot > 0.15 && Math.random() < 0.45) {
+              world.spawnParticle(
+                this.helper.x + this.helper.dir * 14,
+                this.helper.y - 8,
+                this.helper.dir * (95 + Math.random() * 75),
+                -65 - Math.random() * 55,
+                2.3,
+                'spray',
+                1.0,
+                0,
+                0.4
+              );
+            }
+          }
+
+          // When reaching an edge, hop to the next ledge so helper sweeps across multiple roofs!
+          if (this.helper.x <= ledge.x + 18) {
+            this.helper.dir = 1;
+            this.helper.ledgeIndex = (this.helper.ledgeIndex + 1) % world.ledges.length;
+            const nl = world.ledges[this.helper.ledgeIndex];
+            this.helper.x = nl.x + 20;
+          } else if (this.helper.x >= ledge.x + ledge.width - 18) {
+            this.helper.dir = -1;
+            this.helper.ledgeIndex = (this.helper.ledgeIndex + 1) % world.ledges.length;
+            const nl = world.ledges[this.helper.ledgeIndex];
+            this.helper.x = nl.x + nl.width - 20;
+          }
+        }
+      }
+    }
+
+    // 0C. SECRET CAVE IN LARGE ROCKS (Sweep with BROOM to uncover & enter!)
+    if (level.id >= 3 && world.ledges.length > 0 && !this.secretCave.entered) {
+      if (!this.secretCave.visible) {
+        this.caveSpawnTimer -= dt;
+        if (this.caveSpawnTimer <= 0) {
+          const bot = this.getLowestLedge(world);
+          this.secretCave.visible = true;
+          this.secretCave.x = this.getCaveAnchorX(bot);
+          this.secretCave.y = world.getBaseYAtX(bot, this.secretCave.x);
+          this.secretCave.sweepProgress = 0;
+          this.secretCave.pulsePhase = 0;
+        }
+      } else {
+        this.secretCave.pulsePhase += dt * 4;
+        // Player must use BROOM ('rake') over the cave rocks to clear snow & enter!
+        if (
+          activeTool === 'rake' &&
+          pointer.inside &&
+          (pointer.speed > 20 || pointer.down) &&
+          Math.hypot(pointer.x - this.secretCave.x, pointer.y - (this.secretCave.y - 24)) <
+            this.secretCave.radius + 32
+        ) {
+          this.secretCave.sweepProgress = Math.min(1, this.secretCave.sweepProgress + dt * 0.95);
+          if (Math.random() < 0.75) {
+            world.spawnParticle(
+              this.secretCave.x + (Math.random() - 0.5) * 44,
+              this.secretCave.y - 18 - Math.random() * 24,
+              pointer.vx * 0.35 + (Math.random() - 0.5) * 110,
+              -70 - Math.random() * 80,
+              3,
+              'spray',
+              0.8,
+              0,
+              0.3
+            );
+          }
+          if (this.secretCave.sweepProgress >= 1) {
+            this.secretCave.entered = true;
+            events.secretCaveEntered = true;
+          }
+        }
+      }
+    }
+
+    // 0D. Super-fast Crazy Spinning Slow-Mo Snowball (Last 4 levels: Levels 5, 6, 7, 8!)
     if (level.id >= 5 && !zenMode) {
       if (!this.magicSnowball.active) {
         this.snowballSpawnTimer -= dt;
@@ -217,21 +585,19 @@ export class EntityManager {
       } else {
         const sb = this.magicSnowball;
         sb.life += dt;
-        sb.spinAngle += dt * 28; // Superfast crazy spin!
+        sb.spinAngle += dt * 28;
         sb.curlPhase += dt * 6.5;
 
-        // Wild looping/swooping acceleration so it zips crazily across the scenery!
         sb.vx += Math.cos(sb.curlPhase * 1.3) * 620 * dt;
         sb.vy += Math.sin(sb.curlPhase * 1.9) * 680 * dt;
 
-        // Keep speed super fast & exhilarating (500..780 px/s)
         const spd = Math.hypot(sb.vx, sb.vy);
-        if (spd < 500) {
-          const s = 540 / Math.max(1, spd);
+        if (spd < 480) {
+          const s = 520 / Math.max(1, spd);
           sb.vx *= s;
           sb.vy *= s;
-        } else if (spd > 780) {
-          const s = 780 / spd;
+        } else if (spd > 740) {
+          const s = 740 / spd;
           sb.vx *= s;
           sb.vy *= s;
         }
@@ -239,7 +605,6 @@ export class EntityManager {
         sb.x += sb.vx * dt;
         sb.y += sb.vy * dt;
 
-        // Bounce energetically off screen borders while active
         const margin = 34;
         const topBound = 76;
         const botBound = world.height - 105;
@@ -258,7 +623,6 @@ export class EntityManager {
           sb.vy = -Math.abs(sb.vy);
         }
 
-        // Comet trail & flying sparkle snow
         sb.trail.push({ x: sb.x, y: sb.y });
         if (sb.trail.length > 18) sb.trail.shift();
         if (Math.random() < 0.7) {
@@ -275,9 +639,7 @@ export class EntityManager {
           );
         }
 
-        // Check if player hit/intercepted the crazy snowball!
         if (pointer.inside) {
-          // Check closest point on swept pointer segment (prevX,prevY) -> (x,y)
           const dx = pointer.x - pointer.prevX;
           const dy = pointer.y - pointer.prevY;
           const lenSq = dx * dx + dy * dy;
@@ -292,7 +654,6 @@ export class EntityManager {
             sb.active = false;
             sb.trail = [];
             events.magicSnowballHit = true;
-            // Big crystalline starburst!
             for (let k = 0; k < 28; k++) {
               const ang = (k / 28) * Math.PI * 2;
               const pSpd = 120 + Math.random() * 220;
@@ -464,7 +825,7 @@ export class EntityManager {
             kind,
             x: -200,
             y: ledge.y,
-            vx: isTrain ? 265 : isBus ? 145 : 195,
+            vx: (isTrain ? 265 : isBus ? 145 : 195) * latePace,
             width: isTrain ? 230 : isBus ? 122 : 76,
             height: isTrain ? 42 : isBus ? 40 : 26,
             color: isTrain ? '#3b82f6' : isBus ? '#eab308' : '#f43f5e',
@@ -506,7 +867,7 @@ export class EntityManager {
       }
     }
 
-    // 5. Monster Spawning (slowed during super slow-mo too!)
+    // 5. Monster Spawning
     if (!zenMode && world.ledges.length > 0) {
       if (level.monsters.gremlinInterval) {
         this.gremlinTimer -= mDt;
@@ -538,7 +899,7 @@ export class EntityManager {
       }
     }
 
-    // Update active monsters using mDt (0.22x super slow mode for 10s after snowball hit!)
+    // Update active monsters
     for (let i = this.monsters.length - 1; i >= 0; i--) {
       const m = this.monsters[i];
       m.animPhase += mDt * 6;
@@ -686,7 +1047,7 @@ export class EntityManager {
       }
     }
 
-    // 6. Monster Projectiles (also slowed cleanly during super slow-mo!)
+    // 6. Monster Projectiles
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.life += mDt;

@@ -1,6 +1,6 @@
 import type { SpriteBank } from '../sprites';
 
-export type BonusId = 'bobsled' | 'finale';
+export type BonusId = 'bobsled' | 'finale' | 'cave';
 
 export interface BonusInput {
   /** Normalized -1..1 horizontal pointer position from screen center */

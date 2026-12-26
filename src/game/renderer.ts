@@ -8,7 +8,10 @@ import type {
   PlowTruckState,
   PointerState,
   RcPlowState,
+  SecretCaveState,
   SnowmanState,
+  SnownadoState,
+  SweeperHelperState,
   ToolId,
 } from './types';
 import type { SnowWorld } from './snow';
@@ -25,6 +28,11 @@ export interface RenderContextState {
   monsters: MonsterEntity[];
   projectiles: HazardProjectile[];
   magicSnowball: MagicSnowball;
+  snownado: SnownadoState;
+  helper: SweeperHelperState;
+  secretCave: SecretCaveState;
+  broomFinishActive: boolean;
+  broomFinishPct: number;
   monsterSlowTimer: number;
   thermalCooldown: number;
   thermalFuel: number;
@@ -100,16 +108,29 @@ export class GameRenderer {
       this.drawSnowdrift(ctx, ledge, s.world, s.time);
     }
 
+    // 6b. Secret Cave inside Large Alpine Rocks (Sweep w/ Broom to open & enter!)
+    if (s.secretCave.visible && !s.secretCave.entered) {
+      this.drawSecretCave(ctx, s.secretCave, s.activeTool === 'rake', s.time);
+    }
+
+    // 6c. Active Little Sweeper Helper zipping across roofs!
+    if (s.helper.mode === 'active') {
+      this.drawActiveHelper(ctx, s.helper, s.sprites, s.time);
+    }
+
     // 7. Imaginative Illustrated Monsters + Slow-Mo Frost Ring
     for (const m of s.monsters) {
       const ledge = s.world.ledges[m.ledgeIndex];
       this.drawMonster(ctx, m, ledge, s.world, s.sprites, s.time, s.monsterSlowTimer > 0);
     }
 
-    // 8. Flying Monster Hazard Projectiles + Crazy Spinning Magic Snowball!
+    // 8. Flying Monster Hazard Projectiles + Crazy Spinning Magic Snowball + LETHAL Snownado!
     this.drawProjectiles(ctx, s.projectiles, s.time);
     if (s.magicSnowball.active) {
       this.drawMagicSnowball(ctx, s.magicSnowball, s.time);
+    }
+    if (s.snownado.active) {
+      this.drawSnownado(ctx, s.snownado, s.time);
     }
 
     // 9. All Particles
@@ -118,6 +139,16 @@ export class GameRenderer {
     // 10. Blizzard atmospheric haze & wind streaks
     if (s.blizzardIntensity > 0.04) {
       this.drawBlizzardOverlay(ctx, width, height, s.blizzardIntensity, s.windX, s.time);
+    }
+
+    // 10a. Clickable Floating Helper Bell (Last 4 levels — tap to summon Little Sweeper!)
+    if (s.helper.mode === 'bell') {
+      this.drawHelperBell(ctx, s.helper, s.sprites, s.time);
+    }
+
+    // 10a2. Level 8 Dawn Broom Finish Banner & Golden Shimmer
+    if (s.broomFinishActive) {
+      this.drawBroomFinishBanner(ctx, width, height, s.broomFinishPct, s.activeTool === 'rake', s.time);
     }
 
     // 10b. Super Slow-Mo crystalline time-freeze border tint
@@ -937,6 +968,480 @@ export class GameRenderer {
     ctx.font = '700 10px JetBrains Mono, monospace';
     ctx.textAlign = 'center';
     ctx.fillText('⏱ SLOW-MO!', 0, sb.radius + 15);
+
+    ctx.restore();
+  }
+
+  /** Swirling LETHAL Snownado funnel sweeping across roofs from top down to bottom! */
+  private drawSnownado(ctx: CanvasRenderingContext2D, sn: SnownadoState, time: number): void {
+    ctx.save();
+    const topY = sn.y - sn.height;
+    const swayTop = Math.sin(sn.spinPhase * 0.32) * 16;
+
+    // Subtle red lethal danger halo at the base touchpoint
+    const basePulse = 0.72 + 0.28 * Math.sin(time * 16);
+    const dangerGlow = ctx.createRadialGradient(sn.x, sn.y - 6, 4, sn.x, sn.y - 6, sn.radius * 1.9);
+    dangerGlow.addColorStop(0, `rgba(239, 68, 68, ${0.42 * basePulse})`);
+    dangerGlow.addColorStop(0.55, `rgba(56, 189, 248, ${0.26 * basePulse})`);
+    dangerGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = dangerGlow;
+    ctx.beginPath();
+    ctx.ellipse(sn.x, sn.y - 4, sn.radius * 1.9, sn.radius * 0.65, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Translucent outer snow vortex body (widens smoothly toward top)
+    const bodyGrad = ctx.createLinearGradient(sn.x, topY, sn.x, sn.y);
+    bodyGrad.addColorStop(0, 'rgba(186, 230, 253, 0.58)');
+    bodyGrad.addColorStop(0.45, 'rgba(241, 245, 249, 0.78)');
+    bodyGrad.addColorStop(1, 'rgba(224, 242, 254, 0.92)');
+
+    ctx.beginPath();
+    ctx.moveTo(sn.x + swayTop - sn.radius * 1.85, topY);
+    ctx.quadraticCurveTo(sn.x - sn.radius * 0.9, sn.y - sn.height * 0.45, sn.x - sn.radius * 0.46, sn.y);
+    ctx.lineTo(sn.x + sn.radius * 0.46, sn.y);
+    ctx.quadraticCurveTo(sn.x + sn.radius * 0.9, sn.y - sn.height * 0.45, sn.x + swayTop + sn.radius * 1.85, topY);
+    ctx.closePath();
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+
+    // Helical spinning wind bands climbing the tornado cone
+    const rings = 9;
+    for (let i = 0; i < rings; i++) {
+      const t = i / (rings - 1); // 0 = base, 1 = top
+      const ry = sn.y - t * sn.height;
+      const sway = swayTop * t + Math.sin(sn.spinPhase * 0.6 + i * 0.9) * (6 + t * 8);
+      const rx = sn.radius * (0.48 + t * 1.42);
+      const thickness = 3.2 + t * 4.5;
+
+      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.85)' : 'rgba(125, 211, 252, 0.78)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(sn.x + sway, ry, rx, thickness, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Orbiting flying snow chunks around each ring
+      const orbAng = sn.spinPhase * (1.2 + (1 - t) * 0.6) + i * 1.7;
+      const ox = sn.x + sway + Math.cos(orbAng) * (rx + 6);
+      const oy = ry + Math.sin(orbAng) * (thickness + 3);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ox, oy, 2.2 + (1 - t) * 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Swirl cloud cap at the top of the funnel
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
+    ctx.beginPath();
+    ctx.ellipse(sn.x + swayTop, topY, sn.radius * 2.05, 13, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crisp warning label above funnel
+    const labelY = Math.max(58, topY - 18);
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
+    this.roundRect(ctx, sn.x + swayTop - 58, labelY - 11, 116, 20, 10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(252, 165, 165, 0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#fecaca';
+    ctx.font = '700 10px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🌪 SNOWNADO! DODGE', sn.x + swayTop, labelY - 1);
+
+    ctx.restore();
+  }
+
+  /** Clickable bouncing Helper Bell popup on last 4 levels! */
+  private drawHelperBell(
+    ctx: CanvasRenderingContext2D,
+    helper: SweeperHelperState,
+    sprites: SpriteBank,
+    time: number
+  ): void {
+    const bob = Math.sin(helper.animPhase) * 7;
+    const x = helper.bellX;
+    const y = helper.bellY + bob;
+    const r = 32;
+    const pct = Math.max(0, Math.min(1, helper.bellTimer / 9.5));
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Radiant beacon halo so it's impossible to miss
+    const halo = ctx.createRadialGradient(0, 0, 8, 0, 0, r * 2.1);
+    halo.addColorStop(0, 'rgba(52, 211, 153, 0.52)');
+    halo.addColorStop(0.55, 'rgba(251, 191, 36, 0.25)');
+    halo.addColorStop(1, 'rgba(52, 211, 153, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Glowing medallion disc
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Countdown progress ring
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 2, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(0, 0, r - 2, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * pct);
+    ctx.stroke();
+
+    // Cute mini winter helper face + sweeping broom inside medallion
+    ctx.fillStyle = '#0ea5e9';
+    ctx.beginPath();
+    ctx.arc(0, 10, 12, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.arc(0, -4, 9.5, 0, Math.PI * 2);
+    ctx.fill();
+    // Cozy orange pom-pom knit cap
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(0, -9, 10, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.arc(0, -20, 4, 0, Math.PI * 2);
+    ctx.fill();
+    // Eyes & happy grin
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.arc(-3.5, -4, 1.5, 0, Math.PI * 2);
+    ctx.arc(3.5, -4, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mini broom sprite tucked beside helper
+    const broomImg = sprites.get('tool_rake');
+    if (broomImg) {
+      ctx.save();
+      ctx.translate(15, 6);
+      ctx.rotate(Math.sin(time * 10) * 0.25);
+      ctx.drawImage(broomImg, -11, -11, 22, 22);
+      ctx.restore();
+    }
+
+    // Crisp tap prompt pill below medallion
+    ctx.fillStyle = 'rgba(6, 78, 59, 0.92)';
+    this.roundRect(ctx, -56, r + 6, 112, 20, 10);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.8)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = '700 10px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('🧹 CLICK HELPER!', 0, r + 16);
+
+    ctx.restore();
+  }
+
+  /** Cute bundled Little Sweeper Helper actively sweeping snow across roofs! */
+  private drawActiveHelper(
+    ctx: CanvasRenderingContext2D,
+    helper: SweeperHelperState,
+    sprites: SpriteBank,
+    time: number
+  ): void {
+    const hop = Math.abs(Math.sin(helper.animPhase)) * 6;
+    const sweepSwing = Math.sin(helper.animPhase * 1.4) * 0.45;
+    const pct = Math.max(0, helper.life / Math.max(1, helper.maxLife));
+
+    ctx.save();
+    ctx.translate(helper.x, helper.y - hop);
+
+    // Remaining time mini bar above head
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    this.roundRect(ctx, -18, -56, 36, 5, 2.5);
+    ctx.fill();
+    ctx.fillStyle = '#34d399';
+    this.roundRect(ctx, -17, -55, 34 * pct, 3, 1.5);
+    ctx.fill();
+
+    ctx.scale(helper.dir, 1);
+
+    // Boots
+    ctx.fillStyle = '#451a03';
+    ctx.beginPath();
+    ctx.ellipse(-6, -3, 5, 3.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(6, -3, 5, 3.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Puffy teal parka body
+    ctx.fillStyle = '#0ea5e9';
+    this.roundRect(ctx, -12, -26, 24, 23, 8);
+    ctx.fill();
+    ctx.fillStyle = '#e0f2fe';
+    ctx.fillRect(-2, -25, 4, 21);
+
+    // Scarf fluttering behind
+    ctx.fillStyle = '#f97316';
+    this.roundRect(ctx, -11, -28, 22, 5, 2.5);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(-9, -26);
+    ctx.lineTo(-20, -20 + Math.sin(time * 14) * 3);
+    ctx.lineTo(-17, -15 + Math.sin(time * 14) * 3);
+    ctx.lineTo(-7, -23);
+    ctx.closePath();
+    ctx.fill();
+
+    // Rosy head
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.arc(0, -35, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(244, 63, 94, 0.4)';
+    ctx.beginPath();
+    ctx.arc(5, -33, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(4, -36, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pom-pom knit beanie
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.arc(0, -39, 10.5, Math.PI, 0);
+    ctx.fill();
+    ctx.fillStyle = '#fef3c7';
+    ctx.beginPath();
+    ctx.arc(-2, -50, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Animated broom held out front sweeping snow!
+    const broomImg = sprites.get('tool_rake');
+    ctx.save();
+    ctx.translate(14, -14);
+    ctx.rotate(sweepSwing);
+    ctx.scale(-1, 1);
+    if (broomImg) {
+      ctx.drawImage(broomImg, -18, -18, 36, 36);
+    } else {
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -14);
+      ctx.lineTo(0, 14);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  /** Large snowy alpine rocks concealing the Secret Cave — sweep with Broom to enter! */
+  private drawSecretCave(
+    ctx: CanvasRenderingContext2D,
+    cave: SecretCaveState,
+    hasBroomSelected: boolean,
+    time: number
+  ): void {
+    const x = cave.x;
+    const y = cave.y;
+    const pulse = 0.78 + 0.22 * Math.sin(cave.pulsePhase);
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Warm golden mystery glow radiating from deep inside the rock formation
+    const aura = ctx.createRadialGradient(0, -24, 6, 0, -24, 72);
+    aura.addColorStop(0, `rgba(251, 191, 36, ${0.28 + cave.sweepProgress * 0.42})`);
+    aura.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, -24, 72, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Back-left jagged alpine boulder
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.moveTo(-58, 4);
+    ctx.lineTo(-48, -40);
+    ctx.lineTo(-22, -56);
+    ctx.lineTo(-4, -36);
+    ctx.lineTo(-10, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Back-right tall craggy boulder
+    ctx.fillStyle = '#334155';
+    ctx.beginPath();
+    ctx.moveTo(6, 4);
+    ctx.lineTo(14, -52);
+    ctx.lineTo(42, -58);
+    ctx.lineTo(58, -28);
+    ctx.lineTo(56, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Central capstone arch boulder
+    ctx.fillStyle = '#64748b';
+    ctx.beginPath();
+    ctx.moveTo(-42, 4);
+    ctx.lineTo(-34, -46);
+    ctx.lineTo(-4, -64);
+    ctx.lineTo(28, -50);
+    ctx.lineTo(44, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Crisp snow caps resting atop the large boulders
+    ctx.fillStyle = '#f1f5f9';
+    ctx.beginPath();
+    ctx.moveTo(-48, -40);
+    ctx.lineTo(-22, -56);
+    ctx.lineTo(-4, -64);
+    ctx.lineTo(28, -50);
+    ctx.lineTo(42, -58);
+    ctx.lineTo(50, -43);
+    ctx.lineTo(26, -42);
+    ctx.lineTo(-4, -52);
+    ctx.lineTo(-30, -38);
+    ctx.closePath();
+    ctx.fill();
+
+    // Dark recessed Secret Cave archway
+    ctx.fillStyle = '#090d16';
+    ctx.beginPath();
+    ctx.moveTo(-22, 4);
+    ctx.lineTo(-22, -24);
+    ctx.arc(0, -24, 22, Math.PI, 0);
+    ctx.lineTo(22, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Flickering lantern / campfire shimmer deep inside the cave mouth
+    const flicker = 0.75 + 0.25 * Math.sin(time * 9);
+    const innerGlow = ctx.createRadialGradient(0, -16, 2, 0, -16, 24);
+    innerGlow.addColorStop(0, `rgba(253, 224, 71, ${(0.4 + cave.sweepProgress * 0.55) * flicker})`);
+    innerGlow.addColorStop(0.6, `rgba(249, 115, 22, ${0.22 + cave.sweepProgress * 0.3})`);
+    innerGlow.addColorStop(1, 'rgba(9, 13, 22, 0)');
+    ctx.fillStyle = innerGlow;
+    ctx.beginPath();
+    ctx.arc(0, -16, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Snowdrift plug covering the cave mouth — shrinks as you sweep with the BROOM!
+    const snowCover = Math.max(0, 1 - cave.sweepProgress);
+    if (snowCover > 0.03) {
+      const plugH = 44 * snowCover;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(-26, 4);
+      ctx.quadraticCurveTo(-12, 4 - plugH * 1.15, 0, 4 - plugH);
+      ctx.quadraticCurveTo(14, 4 - plugH * 1.08, 26, 4);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Progress ring when actively sweeping open
+    if (cave.sweepProgress > 0.01) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -24, 30, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, -24, 30, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * cave.sweepProgress);
+      ctx.stroke();
+    }
+
+    // Floating hint badge above rocks
+    const labelText =
+      cave.sweepProgress > 0.05
+        ? `🧹 OPENING CAVE ${Math.round(cave.sweepProgress * 100)}%`
+        : hasBroomSelected
+          ? '🕳 SECRET CAVE — SWEEP!'
+          : '🕳 SECRET CAVE (BROOM 1)';
+
+    ctx.fillStyle = `rgba(15, 23, 42, ${0.86 * pulse + 0.1})`;
+    this.roundRect(ctx, -78, -86, 156, 20, 10);
+    ctx.fill();
+    ctx.strokeStyle = hasBroomSelected ? 'rgba(251, 191, 36, 0.92)' : 'rgba(148, 163, 184, 0.65)';
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+
+    ctx.fillStyle = hasBroomSelected ? '#fef08a' : '#e2e8f0';
+    ctx.font = '700 10px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, 0, -76);
+
+    ctx.restore();
+  }
+
+  /** Level 8 Dawn Finale Banner: Sweep final frost with the BROOM (1) to finish! */
+  private drawBroomFinishBanner(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    pct: number,
+    hasBroomSelected: boolean,
+    time: number
+  ): void {
+    const pulse = 0.85 + 0.15 * Math.sin(time * 7);
+    ctx.save();
+
+    // Warm golden sunrise ribbon along bottom road
+    const roadGlow = ctx.createLinearGradient(0, h * 0.72, 0, h);
+    roadGlow.addColorStop(0, 'rgba(251, 191, 36, 0)');
+    roadGlow.addColorStop(1, `rgba(251, 191, 36, ${0.22 * pulse})`);
+    ctx.fillStyle = roadGlow;
+    ctx.fillRect(0, h * 0.72, w, h * 0.28);
+
+    // Floating centered dawn objective banner
+    const bw = Math.min(440, w - 32);
+    const bx = (w - bw) * 0.5;
+    const by = Math.max(82, h * 0.14);
+
+    ctx.fillStyle = 'rgba(20, 22, 34, 0.9)';
+    this.roundRect(ctx, bx, by, bw, 56, 14);
+    ctx.fill();
+    ctx.strokeStyle = hasBroomSelected ? 'rgba(251, 191, 36, 0.9)' : 'rgba(248, 113, 113, 0.9)';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.fillStyle = hasBroomSelected ? '#fef08a' : '#fecaca';
+    ctx.font = '700 13px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      hasBroomSelected
+        ? `🌅 Dawn Broke! Sweep with the BROOM to finish! (${pct}%)`
+        : `🧹 Switch to BROOM (Key 1) to sweep final frost & WIN! (${pct}%)`,
+      w * 0.5,
+      by + 20
+    );
+
+    // Progress bar inside banner
+    const barW = bw - 48;
+    const barX = (w - barW) * 0.5;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    this.roundRect(ctx, barX, by + 36, barW, 8, 4);
+    ctx.fill();
+    ctx.fillStyle = '#fbbf24';
+    this.roundRect(ctx, barX, by + 36, Math.max(6, (barW * pct) / 100), 8, 4);
+    ctx.fill();
 
     ctx.restore();
   }

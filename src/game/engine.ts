@@ -10,6 +10,7 @@ import { SpriteBank } from './sprites';
 import type { BonusGame, BonusHudInfo, BonusId } from './bonus/bonusTypes';
 import { BobsledBonusGame } from './bonus/bobsledBonus';
 import { FinaleBonusGame } from './bonus/finaleBonus';
+import { SecretDriveBonusGame } from './bonus/secretDriveBonus';
 
 export interface ProgressData {
   completedLevels: number[];
@@ -46,6 +47,7 @@ export class GameEngine {
 
   private bobsledBonus = new BobsledBonusGame();
   private finaleBonus = new FinaleBonusGame();
+  private secretDriveBonus = new SecretDriveBonusGame();
   activeBonus: BonusGame | null = null;
 
   levelIndex = 0;
@@ -68,6 +70,10 @@ export class GameEngine {
   private saltSupply = SALT_SHAKER_CYCLE;
   private saltReloadTimer = 0;
   private monsterSlowTimer = 0;
+  private broomFinishActive = false;
+  private broomFinishProgress = 0;
+  private broomNudgeCooldown = 0;
+  private activeCanvasPointerId: number | null = null;
   private shakeMag = 0;
   private elapsed = 0;
   private lastHudPush = 0;
@@ -141,15 +147,27 @@ export class GameEngine {
   startBonus(id: BonusId): void {
     this.paused = false;
     this.ended = false;
-    this.activeBonus = id === 'bobsled' ? this.bobsledBonus : this.finaleBonus;
+    this.activeBonus =
+      id === 'bobsled'
+        ? this.bobsledBonus
+        : id === 'cave'
+          ? this.secretDriveBonus
+          : this.finaleBonus;
     this.activeBonus.reset();
     this.canvas.classList.add('bonus-cursor');
     this.audio.playWhoosh();
     this.callbacks.onBonusHudUpdate(this.activeBonus.getHudInfo());
   }
 
+  setDrivePedals(gas: boolean, brake: boolean): void {
+    this.secretDriveBonus.touchGas = gas;
+    this.secretDriveBonus.touchBrake = brake;
+  }
+
   exitBonus(loadLevelIdx?: number): void {
     this.activeBonus = null;
+    this.secretDriveBonus.touchGas = false;
+    this.secretDriveBonus.touchBrake = false;
     this.canvas.classList.remove('bonus-cursor');
     this.audio.silenceContinuous();
     this.callbacks.onBonusHudUpdate(null);
@@ -184,6 +202,9 @@ export class GameEngine {
     this.saltSupply = SALT_SHAKER_CYCLE;
     this.saltReloadTimer = 0;
     this.monsterSlowTimer = 0;
+    this.broomFinishActive = false;
+    this.broomFinishProgress = 0;
+    this.broomNudgeCooldown = 0;
     this.shakeMag = 0;
 
     const unlocked = this.getUnlockedTools();
@@ -289,7 +310,11 @@ export class GameEngine {
           pointerX: this.pointer.x,
           pointerY: this.pointer.y,
           pointerSpeed: this.pointer.speed,
-          pointerDown: this.pointer.down,
+          // In Secret Cave icy drive, touch steering uses dedicated GAS/BRAKE pedals so steering never jams gas on curves!
+          pointerDown:
+            this.activeBonus.id === 'cave'
+              ? this.pointer.down && !this.pointer.isTouch
+              : this.pointer.down,
           leftKey: this.keys.left,
           rightKey: this.keys.right,
           upKey: this.keys.up,
@@ -312,6 +337,8 @@ export class GameEngine {
     }
 
     const level = this.currentLevel;
+    // Slow all screens past the midpoint (Levels 5–8) down by 20%!
+    const latePace = level.id >= 5 ? 0.8 : 1.0;
 
     // 18-second Heavy Plow Truck cooldown
     if (this.plowCooldown > 0) {
@@ -343,8 +370,8 @@ export class GameEngine {
       this.monsterSlowTimer = Math.max(0, this.monsterSlowTimer - dt);
     }
 
-    // Weather spawning & gusts
-    this.weather.update(dt, level, this.world, this.zenMode);
+    // Weather spawning & gusts (20% slower past midpoint; gentle flurries during Level 8 Dawn Broom Finish)
+    this.weather.update(dt * (this.broomFinishActive ? 0.25 : latePace), level, this.world, this.zenMode);
 
     // Apply player tool (with Heater 7s/5s & Salt 10s/reload availability!)
     const toolRes = applyTool(
@@ -379,20 +406,33 @@ export class GameEngine {
       }
     }
 
-    // Entities & crazy spinning slow-mo snowball (uses pointer.prev -> pointer.x before updating prev!)
+    // Entities, Snownado, Clickable Helper, Secret Cave & Crazy Snowball
     const entRes = this.entities.update(
       dt,
       level,
       this.world,
       this.weather.windX,
       this.pointer,
-      this.zenMode,
+      this.activeTool,
+      this.zenMode || this.broomFinishActive,
       this.invulnTimer > 0,
       this.monsterSlowTimer > 0 ? 0.22 : 1.0
     );
 
     this.pointer.prevX = this.pointer.x;
     this.pointer.prevY = this.pointer.y;
+
+    if (entRes.snownadoSpawned) {
+      this.audio.playWhoosh();
+      this.callbacks.onToast('🌪️ SNOWNADO descending from the top roofs — DODGE IT!');
+    }
+
+    if (entRes.secretCaveEntered) {
+      this.audio.playChime(1.35);
+      this.callbacks.onToast('🕳️ Secret Cave opened with your Broom! Entering the winding country road...');
+      this.startBonus('cave');
+      return;
+    }
 
     if (entRes.magicSnowballHit) {
       this.monsterSlowTimer = MONSTER_SLOW_DURATION;
@@ -402,15 +442,16 @@ export class GameEngine {
       this.callbacks.onToast('⏱ CRAZY SNOWBALL HIT! All monsters slowed for 10 seconds!');
     }
 
-    // Heightfield physics & particles
-    const fieldRes = this.world.stepHeightfields(dt, this.weather.windX, this.weather.freezingSnap);
-    const offScreenSnow = this.world.stepParticles(dt, this.weather.windX, level.heavyRatio);
+    // Heightfield physics & particles (20% calmer pace past midpoint!)
+    const fieldRes = this.world.stepHeightfields(dt * latePace, this.weather.windX, this.weather.freezingSnap);
+    const offScreenSnow = this.world.stepParticles(dt * latePace, this.weather.windX, level.heavyRatio);
 
     // Audio
     const totalRemoved =
       toolRes.snowRemoved +
       fieldRes.saltMelted * 0.5 +
       entRes.rcSnowRemoved * 0.4 +
+      entRes.helperSnowRemoved * 0.45 +
       entRes.truckSnowRemoved * 0.5;
 
     this.audio.updateContinuous(
@@ -440,9 +481,24 @@ export class GameEngine {
       this.audio.playThud();
     }
 
-    // Player monster hit handling (Large = instant death, Small = 3 hits to die!)
-    if (!this.zenMode && !this.ended) {
-      if (entRes.largeMonsterKill) {
+    // Player Snownado / monster hit handling (Snownado & Large monster = instant death, Small = 3 hits!)
+    if (!this.zenMode && !this.ended && !this.broomFinishActive) {
+      if (entRes.snownadoKill) {
+        this.hp = 0;
+        this.damageFlash = 1;
+        this.shakeMag = 16;
+        this.audio.playThud();
+        this.ended = true;
+        this.paused = true;
+        this.pushHud();
+        this.callbacks.onShiftEnd(
+          false,
+          level,
+          this.score,
+          'You were swept away by the Snownado! Pull your tool clear as the funnel sweeps across every roof from top to bottom.'
+        );
+        return;
+      } else if (entRes.largeMonsterKill) {
         this.hp = 0;
         this.damageFlash = 1;
         this.shakeMag = 14;
@@ -487,6 +543,7 @@ export class GameEngine {
       fieldRes.saltMelted +
       offScreenSnow * 1.4 +
       entRes.rcSnowRemoved +
+      entRes.helperSnowRemoved +
       entRes.truckSnowRemoved;
 
     if (gainedSnow > 0.25) {
@@ -504,19 +561,68 @@ export class GameEngine {
     }
 
     if (!this.zenMode && !this.ended) {
-      this.timeRemaining = Math.max(0, this.timeRemaining - dt);
-      const { load } = this.world.computeSnowLoad();
+      if (!this.broomFinishActive) {
+        this.timeRemaining = Math.max(0, this.timeRemaining - dt);
+        const { load } = this.world.computeSnowLoad();
 
-      if (load >= 1.0) {
-        this.ended = true;
-        this.paused = true;
-        this.callbacks.onShiftEnd(false, level, this.score);
-      } else if (this.timeRemaining <= 0) {
-        this.ended = true;
-        this.paused = true;
-        this.recordWin(level.id, this.score);
-        this.audio.playChime(1.25);
-        this.callbacks.onShiftEnd(true, level, this.score);
+        if (load >= 1.0) {
+          this.ended = true;
+          this.paused = true;
+          this.callbacks.onShiftEnd(false, level, this.score);
+        } else if (this.timeRemaining <= 0) {
+          if (level.broomFinishRequired) {
+            // Level 8 Finale: BROOM required to sweep the final dawn frost clean & win!
+            this.broomFinishActive = true;
+            this.broomFinishProgress = 0;
+            this.entities.clearHazardsForDawn();
+            const botLedge = this.world.ledges[this.world.ledges.length - 1];
+            if (botLedge) {
+              for (let c = 0; c < botLedge.cols; c++) {
+                botLedge.ice[c] = 0;
+                botLedge.powder[c] = Math.max(botLedge.powder[c], 14);
+              }
+            }
+            this.audio.playChime(1.15);
+            this.callbacks.onToast('🌅 Dawn broke! Grab the BROOM (1) and sweep the final snow clear to finish!');
+            this.pushHud();
+          } else {
+            this.ended = true;
+            this.paused = true;
+            this.recordWin(level.id, this.score);
+            this.audio.playChime(1.25);
+            this.callbacks.onShiftEnd(true, level, this.score);
+          }
+        }
+      } else {
+        // Active Level 8 Dawn Broom Finish phase
+        if (this.broomNudgeCooldown > 0) {
+          this.broomNudgeCooldown = Math.max(0, this.broomNudgeCooldown - dt);
+        }
+        if (this.activeTool === 'rake') {
+          if (toolRes.snowRemoved > 0.08) {
+            this.broomFinishProgress = Math.min(
+              1,
+              this.broomFinishProgress + toolRes.snowRemoved * 0.0065 + dt * 0.24
+            );
+          } else if (this.pointer.inside && this.pointer.speed > 35) {
+            this.broomFinishProgress = Math.min(1, this.broomFinishProgress + dt * 0.22);
+          }
+        } else if (
+          this.pointer.inside &&
+          (this.pointer.down || this.pointer.speed > 75) &&
+          this.broomNudgeCooldown <= 0
+        ) {
+          this.broomNudgeCooldown = 2.6;
+          this.callbacks.onToast('🧹 Only the BROOM (Key 1) can finish Level 8! Switch to the Broom!');
+        }
+
+        if (this.broomFinishProgress >= 1) {
+          this.ended = true;
+          this.paused = true;
+          this.recordWin(level.id, this.score);
+          this.audio.playChime(1.3);
+          this.callbacks.onShiftEnd(true, level, this.score);
+        }
       }
     }
 
@@ -533,8 +639,9 @@ export class GameEngine {
     }
 
     const level = this.currentLevel;
-    const dawnProgress =
-      level.dawnFinish && !this.zenMode
+    const dawnProgress = this.broomFinishActive
+      ? 1
+      : level.dawnFinish && !this.zenMode
         ? Math.max(0, Math.min(1, (18 - this.timeRemaining) / 18))
         : 0;
 
@@ -552,6 +659,11 @@ export class GameEngine {
       monsters: this.entities.monsters,
       projectiles: this.entities.projectiles,
       magicSnowball: this.entities.magicSnowball,
+      snownado: this.entities.snownado,
+      helper: this.entities.helper,
+      secretCave: this.entities.secretCave,
+      broomFinishActive: this.broomFinishActive,
+      broomFinishPct: Math.round(this.broomFinishProgress * 100),
       monsterSlowTimer: this.monsterSlowTimer,
       thermalCooldown: this.thermalCooldown,
       thermalFuel: this.thermalFuel,
@@ -586,6 +698,9 @@ export class GameEngine {
       hp: this.hp,
       maxHp: PLAYER_MAX_HP,
       monsterSlowTimer: this.monsterSlowTimer,
+      snownadoActive: this.entities.snownado.active,
+      broomFinishActive: this.broomFinishActive,
+      broomFinishPct: Math.round(this.broomFinishProgress * 100),
       zenMode: this.zenMode,
       activeTool: this.activeTool,
       unlockedTools: this.getUnlockedTools(),
@@ -647,6 +762,10 @@ export class GameEngine {
 
     this.canvas.addEventListener('pointerdown', (e) => {
       const isTouch = e.pointerType === 'touch';
+      if (isTouch) this.activeCanvasPointerId = e.pointerId;
+      const rect = this.canvas.getBoundingClientRect();
+      const rawX = e.clientX - rect.left;
+      const rawY = e.clientY - rect.top;
       updateCoords(e.clientX, e.clientY, isTouch);
       this.pointer.prevX = this.pointer.x;
       this.pointer.prevY = this.pointer.y;
@@ -654,6 +773,18 @@ export class GameEngine {
 
       if (this.activeBonus && !this.paused) {
         this.activeBonus.onActionClick(this.pointer.x, this.pointer.y, this.world.width, this.world.height);
+        return;
+      }
+
+      // Check clickable Little Sweeper Helper Bell first! (works with both raw finger tap & offset cursor)
+      if (
+        !this.paused &&
+        (this.entities.tryActivateHelper(this.pointer.x, this.pointer.y, this.world) ||
+          (isTouch && this.entities.tryActivateHelper(rawX, rawY, this.world)))
+      ) {
+        this.audio.playChime(1.25);
+        this.callbacks.onToast('🧹 Little Sweeper Helper jumped in to sweep snowdrifts for 15s!');
+        this.pushHud();
         return;
       }
 
@@ -675,15 +806,22 @@ export class GameEngine {
 
     window.addEventListener('pointermove', (e) => {
       const isTouch = e.pointerType === 'touch';
-      if (isTouch && !this.pointer.down) return;
+      if (isTouch) {
+        if (!this.pointer.down) return;
+        if (this.activeCanvasPointerId !== null && e.pointerId !== this.activeCanvasPointerId) return;
+      }
       updateCoords(e.clientX, e.clientY, isTouch);
     });
 
     const handlePointerRelease = (e: PointerEvent) => {
-      this.pointer.down = false;
-      // On touchscreens (iPhone), lifting your finger hides the cursor & shields you from parked-cursor monster hits!
       if (e.pointerType === 'touch') {
+        if (this.activeCanvasPointerId !== null && e.pointerId !== this.activeCanvasPointerId) return;
+        this.activeCanvasPointerId = null;
+        this.pointer.down = false;
+        // On touchscreens (iPhone), lifting your finger hides the cursor & shields you from parked-cursor monster hits!
         this.pointer.inside = false;
+      } else {
+        this.pointer.down = false;
       }
     };
     window.addEventListener('pointerup', handlePointerRelease);

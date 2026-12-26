@@ -171,6 +171,47 @@ export interface MagicSnowball {
   trail: Array<{ x: number; y: number }>;
 }
 
+export interface SnownadoState {
+  active: boolean;
+  x: number;
+  y: number;
+  targetX: number;
+  targetY: number;
+  /** Ordered list of ledge indices from top roof down to bottom */
+  pathOrder: number[];
+  pathStep: number;
+  sweepDir: 1 | -1;
+  phase: 'entering' | 'sweeping' | 'moving_to_next' | 'exiting';
+  radius: number;
+  height: number;
+  spinPhase: number;
+}
+
+export interface SweeperHelperState {
+  mode: 'hidden' | 'bell' | 'active';
+  bellX: number;
+  bellY: number;
+  bellTimer: number;
+  x: number;
+  y: number;
+  ledgeIndex: number;
+  dir: 1 | -1;
+  life: number;
+  maxLife: number;
+  animPhase: number;
+}
+
+export interface SecretCaveState {
+  visible: boolean;
+  x: number;
+  y: number;
+  radius: number;
+  /** 0 = buried in snow, 1 = cleared with Broom -> enter secret cave! */
+  sweepProgress: number;
+  entered: boolean;
+  pulsePhase: number;
+}
+
 export interface LevelDef {
   id: number;
   name: string;
@@ -195,6 +236,8 @@ export interface LevelDef {
   unlockMessage?: string;
   ledges: LedgeConfig[];
   dawnFinish?: boolean;
+  /** Level 8: requires sweeping the final golden dawn frost with the Broom to finish! */
+  broomFinishRequired?: boolean;
 }
 
 export interface PointerState {
@@ -205,7 +248,7 @@ export interface PointerState {
   vx: number;
   vy: number;
   speed: number;
-  facing: 1 | -1; // 1 = traveling/facing right, -1 = traveling/facing left
+  facing: 1 | -1;
   isTouch: boolean;
   down: boolean;
   inside: boolean;
@@ -225,6 +268,9 @@ export interface HudSnapshot {
   hp: number;
   maxHp: number;
   monsterSlowTimer: number;
+  snownadoActive: boolean;
+  broomFinishActive: boolean;
+  broomFinishPct: number;
   zenMode: boolean;
   activeTool: ToolId;
   unlockedTools: ToolId[];

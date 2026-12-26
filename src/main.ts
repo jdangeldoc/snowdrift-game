@@ -16,6 +16,9 @@ const hudIceBadge = document.getElementById('hud-ice-badge') as HTMLElement;
 const hudIcePct = document.getElementById('hud-ice-pct') as HTMLElement;
 const hudSlowmoBadge = document.getElementById('hud-slowmo-badge') as HTMLElement;
 const hudSlowmoSec = document.getElementById('hud-slowmo-sec') as HTMLElement;
+const hudSnownadoBadge = document.getElementById('hud-snownado-badge') as HTMLElement;
+const hudBroomBadge = document.getElementById('hud-broom-badge') as HTMLElement;
+const hudBroomPct = document.getElementById('hud-broom-pct') as HTMLElement;
 const hudShiftPanel = document.getElementById('hud-shift-panel') as HTMLElement;
 const hudTimer = document.getElementById('hud-timer') as HTMLElement;
 const hudLoadPct = document.getElementById('hud-load-pct') as HTMLElement;
@@ -50,6 +53,9 @@ const bonusSpeed = document.getElementById('bonus-speed') as HTMLElement;
 const bonusScore = document.getElementById('bonus-score') as HTMLElement;
 const bonusHintPill = document.getElementById('bonus-hint-pill') as HTMLElement;
 const btnBonusAction = document.getElementById('btn-bonus-action') as HTMLButtonElement;
+const bonusDrivePedals = document.getElementById('bonus-drive-pedals') as HTMLElement;
+const btnDriveBrake = document.getElementById('btn-drive-brake') as HTMLButtonElement;
+const btnDriveGas = document.getElementById('btn-drive-gas') as HTMLButtonElement;
 const bonusCompleteCard = document.getElementById('bonus-complete-card') as HTMLElement;
 const bonusCompleteTitle = document.getElementById('bonus-complete-title') as HTMLElement;
 const bonusCompleteSub = document.getElementById('bonus-complete-sub') as HTMLElement;
@@ -59,6 +65,8 @@ const btnBonusAgain = document.getElementById('btn-bonus-again') as HTMLButtonEl
 const btnBonusContinue = document.getElementById('btn-bonus-continue') as HTMLButtonElement;
 
 let toastTimeout = 0;
+let pedalGasHeld = false;
+let pedalBrakeHeld = false;
 
 function showToast(msg: string): void {
   toastBanner.textContent = msg;
@@ -132,8 +140,21 @@ function renderHud(hud: HudSnapshot): void {
     hudSlowmoBadge.classList.add('hidden');
   }
 
+  hudSnownadoBadge.classList.toggle('hidden', !hud.snownadoActive);
+
+  if (hud.broomFinishActive) {
+    hudBroomBadge.classList.remove('hidden');
+    hudBroomPct.textContent = `${hud.broomFinishPct}%`;
+  } else {
+    hudBroomBadge.classList.add('hidden');
+  }
+
   hudShiftPanel.style.opacity = hud.zenMode ? '0.45' : '1';
-  hudTimer.textContent = hud.zenMode ? '∞' : formatTime(hud.timeRemaining);
+  hudTimer.textContent = hud.zenMode
+    ? '∞'
+    : hud.broomFinishActive
+      ? 'BROOM!'
+      : formatTime(hud.timeRemaining);
   hudLoadPct.textContent = `${hud.loadPct}%`;
   hudLoadFill.style.width = `${hud.loadPct}%`;
   hudLoadFill.classList.toggle('warn', hud.loadPct >= 58 && hud.loadPct < 82);
@@ -219,9 +240,20 @@ function renderBonusHud(info: BonusHudInfo | null): void {
   bonusSpeed.textContent = info.speedLabel;
   bonusScore.textContent = info.score.toLocaleString();
 
+  const isIcyDrive = info.phaseLabel.includes('Icy Country Road Drive');
+  const isCaveSweep = info.phaseLabel.includes('Sweeping') || info.phaseLabel.includes('Jumping Into Car');
+  bonusDrivePedals.classList.toggle('hidden', !isIcyDrive || info.finished);
+  if (!isIcyDrive || info.finished) {
+    pedalGasHeld = false;
+    pedalBrakeHeld = false;
+    btnDriveGas.classList.remove('pressed');
+    btnDriveBrake.classList.remove('pressed');
+    engine.setDrivePedals(false, false);
+  }
+
   bonusHintPill.textContent = info.hint;
   bonusHintPill.classList.toggle('hidden', info.finished);
-  btnBonusAction.classList.toggle('hidden', info.finished);
+  btnBonusAction.classList.toggle('hidden', info.finished || isIcyDrive || isCaveSweep);
   if (info.phaseLabel.includes('Flight')) {
     btnBonusAction.textContent = '🪽 Shed Wing Snow';
   } else if (info.phaseLabel.includes('Take Skis Off')) {
@@ -278,15 +310,21 @@ function openLevelSelect(): void {
     <div class="bonus-grid">
       <button class="bonus-card" id="launch-bobsled">
         <div class="level-card-top">
-          <span class="level-card-title">🛷 Midpoint Bonus: Bobsled Run</span>
+          <span class="level-card-title">🛷 Midpoint: Bobsled Run</span>
         </div>
-        <div class="level-card-desc">First-person icy luge chute → dodge alpine pines & drift frozen ice → step out & meet friends by the campfire!</div>
+        <div class="level-card-desc">Icy luge chute → dodge alpine pines & fatal boulders → drift frozen ice → meet friends at camp!</div>
+      </button>
+      <button class="bonus-card" id="launch-cave">
+        <div class="level-card-top">
+          <span class="level-card-title">🕳️ Secret Cave & Icy Drive</span>
+        </div>
+        <div class="level-card-desc">Sweep down a winding snowy road → jump in a car & drive icy curves and steep inclines to the country cabin!</div>
       </button>
       <button class="bonus-card" id="launch-finale">
         <div class="level-card-top">
-          <span class="level-card-title">✈️ Final Bonus: Plane & Ski Lodge</span>
+          <span class="level-card-title">✈️ Finale: Plane & Ski Lodge</span>
         </div>
-        <div class="level-card-desc">Clear snow off bush-plane wings → soft snow landing → ski vertical wall, bowl & black diamond → skis off for hot cocoa!</div>
+        <div class="level-card-desc">Bush-plane blizzard landing → ski vertical wall, powder bowl & black diamond → skis off for hot cocoa!</div>
       </button>
     </div>
 
@@ -302,6 +340,10 @@ function openLevelSelect(): void {
   modalCard.querySelector('#launch-bobsled')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
     engine.startBonus('bobsled');
+  });
+  modalCard.querySelector('#launch-cave')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('cave');
   });
   modalCard.querySelector('#launch-finale')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
@@ -333,7 +375,9 @@ function openShiftEndModal(won: boolean, level: LevelDef, score: number, failRea
               : won
                 ? '✨ Shift Cleared!'
                 : failReason
-                  ? '☠️ Defeated by Frost Monsters!'
+                  ? failReason.includes('Snownado')
+                    ? '🌪️ Swept Away by Snownado!'
+                    : '☠️ Defeated by Frost Monsters!'
                   : '❄️ Snowed In!'
         }</div>
         <div class="modal-sub">
@@ -427,11 +471,51 @@ btnBonusAgain.addEventListener('click', () => {
   engine.activeBonus?.reset();
 });
 
+function syncPedals(): void {
+  btnDriveGas.classList.toggle('pressed', pedalGasHeld);
+  btnDriveBrake.classList.toggle('pressed', pedalBrakeHeld);
+  engine.setDrivePedals(pedalGasHeld, pedalBrakeHeld);
+}
+
+btnDriveGas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  engine.audio.unlockFromGesture();
+  pedalGasHeld = true;
+  syncPedals();
+});
+const releaseGas = () => {
+  if (!pedalGasHeld) return;
+  pedalGasHeld = false;
+  syncPedals();
+};
+btnDriveGas.addEventListener('pointerup', releaseGas);
+btnDriveGas.addEventListener('pointercancel', releaseGas);
+btnDriveGas.addEventListener('pointerleave', releaseGas);
+
+btnDriveBrake.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  engine.audio.unlockFromGesture();
+  pedalBrakeHeld = true;
+  syncPedals();
+});
+const releaseBrake = () => {
+  if (!pedalBrakeHeld) return;
+  pedalBrakeHeld = false;
+  syncPedals();
+};
+btnDriveBrake.addEventListener('pointerup', releaseBrake);
+btnDriveBrake.addEventListener('pointercancel', releaseBrake);
+btnDriveBrake.addEventListener('pointerleave', releaseBrake);
+
 btnBonusContinue.addEventListener('click', () => {
   engine.audio.unlockFromGesture();
   const bonusId = engine.activeBonus?.id;
   if (bonusId === 'bobsled') {
     engine.exitBonus(4); // Continue to Level 5 (index 4)!
+  } else if (bonusId === 'cave') {
+    engine.exitBonus(); // Return directly to your Snowdrift level!
   } else {
     engine.exitBonus(0); // Return to Snowdrift!
   }

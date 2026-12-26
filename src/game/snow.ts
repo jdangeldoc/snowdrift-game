@@ -302,19 +302,24 @@ export class SnowWorld {
         }
       }
 
-      // Pass 3: Active rock-salt melts ICE ONLY (never removes accumulated snow!)
+      // Pass 3: Active rock-salt melts MORE ice + a little snow!
       let totalSnow = 0;
       for (let i = 0; i < cols; i++) {
         if (salt[i] > 0.02) {
-          const power = 0.7 + salt[i] * 1.5;
-          const mIce = Math.min(ice[i], 19 * power * dt);
+          const power = 0.75 + salt[i] * 1.65;
+          const mIce = Math.min(ice[i], 26 * power * dt);
+          const mPow = Math.min(powder[i], 2.4 * power * dt);
+          const mPack = Math.min(packed[i], 1.2 * power * dt);
           ice[i] -= mIce;
-          wetness[i] = Math.max(0, wetness[i] - dt * 2.0);
-          saltMelted += mIce;
+          powder[i] -= mPow;
+          packed[i] -= mPack;
+          wetness[i] = Math.max(0, wetness[i] - dt * 2.4);
+          const melted = mIce + mPow + mPack;
+          saltMelted += melted;
 
-          salt[i] = Math.max(0, salt[i] - dt * (mIce > 0.01 ? 0.34 : 0.16));
+          salt[i] = Math.max(0, salt[i] - dt * (melted > 0.01 ? 0.34 : 0.16));
 
-          if (mIce > 0.01 && Math.random() < dt * 8) {
+          if (melted > 0.01 && Math.random() < dt * 8) {
             const cx = ledge.x + (i + 0.5) * ledge.colWidth;
             const sy = this.getSnowTopY(ledge, i);
             this.spawnParticle(
@@ -323,7 +328,7 @@ export class SnowWorld {
               (Math.random() - 0.5) * 28,
               -30 - Math.random() * 38,
               2.4 + Math.random() * 1.8,
-              'fizz',
+              mIce > 0.01 ? 'fizz' : 'steam',
               0.55 + Math.random() * 0.35,
               0,
               0.2
@@ -451,20 +456,27 @@ export class SnowWorld {
                   this.spawnParticle(p.x, surfaceY - 2, (Math.random() - 0.5) * 45, -45, 2, 'spark', 0.25, 0, 0.1);
                 }
               } else if (p.kind === 'salt') {
-                // Salt splash melts ICE ONLY and leaves active salt granules!
-                let hitIce = false;
+                // Salt splash melts MORE ice + takes off a little snow!
+                let hitSomething = false;
                 for (let o = -3; o <= 3; o++) {
                   const idx = col + o;
                   if (idx < 0 || idx >= ledge.cols) continue;
                   const f = 1 - Math.abs(o) / 4;
-                  ledge.salt[idx] = Math.min(1, ledge.salt[idx] + 0.55 * f);
+                  ledge.salt[idx] = Math.min(1, ledge.salt[idx] + 0.6 * f);
                   if (ledge.ice[idx] > 0.05) {
-                    ledge.ice[idx] = Math.max(0, ledge.ice[idx] - 3.6 * f);
-                    hitIce = true;
+                    ledge.ice[idx] = Math.max(0, ledge.ice[idx] - 4.6 * f);
+                    hitSomething = true;
                   }
-                  ledge.wetness[idx] = Math.max(0, ledge.wetness[idx] - 0.6 * f);
+                  if (ledge.powder[idx] > 0.05) {
+                    ledge.powder[idx] = Math.max(0, ledge.powder[idx] - 0.55 * f);
+                    hitSomething = true;
+                  }
+                  if (ledge.packed[idx] > 0.05) {
+                    ledge.packed[idx] = Math.max(0, ledge.packed[idx] - 0.3 * f);
+                  }
+                  ledge.wetness[idx] = Math.max(0, ledge.wetness[idx] - 0.65 * f);
                 }
-                if (hitIce && Math.random() < 0.6) {
+                if (hitSomething && Math.random() < 0.6) {
                   this.spawnParticle(
                     p.x,
                     surfaceY - 2,

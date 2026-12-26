@@ -42,6 +42,13 @@
             <span>⏱ SLOW-MO</span>
             <span id="hud-slowmo-sec" class="mono-val">10s</span>
           </div>
+          <div id="hud-snownado-badge" class="snownado-badge hidden" title="Lethal Snownado sweeping top roofs down to bottom — DODGE IT!">
+            <span>🌪 SNOWNADO</span>
+          </div>
+          <div id="hud-broom-badge" class="broom-badge hidden" title="Switch to BROOM (1) & sweep final dawn frost to win Level 8!">
+            <span>🧹 BROOM</span>
+            <span id="hud-broom-pct" class="mono-val">0%</span>
+          </div>
         </div>
 
         <div class="hud-group hud-center" id="hud-shift-panel">
@@ -124,6 +131,10 @@
 
       <!-- Bonus Mode Bottom Controls Hint & Finish Banner -->
       <div id="bonus-footer" class="bonus-footer hidden">
+        <div id="bonus-drive-pedals" class="drive-pedals hidden">
+          <button id="btn-drive-brake" class="pedal-btn pedal-brake" title="Brake (S / Down Arrow) — slow down for sharp icy curves!">🛑 BRAKE</button>
+          <button id="btn-drive-gas" class="pedal-btn pedal-gas" title="Gas (W / Up Arrow / Click) — build momentum for icy hills!">🔥 GAS</button>
+        </div>
         <div class="bonus-controls-row">
           <div id="bonus-hint-pill" class="bonus-hint-pill">Steer with Mouse or A/D</div>
           <button id="btn-bonus-action" class="bonus-action-btn" title="Trigger Bonus Action (Space)">⚡ Action</button>
