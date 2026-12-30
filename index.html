@@ -16,8 +16,8 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
       rel="stylesheet"
     />
-    <script type="module" crossorigin src="./assets/index-DWwanO8y.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Urr73E3Q.css">
+    <script type="module" crossorigin src="./assets/index-D0X4xdJI.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-CaMaw6Nr.css">
   </head>
   <body>
     <div id="app">
@@ -51,6 +51,10 @@
             <span>🧹 BROOM</span>
             <span id="hud-broom-pct" class="mono-val">0%</span>
           </div>
+          <div id="hud-fever-badge" class="fever-badge hidden" title="SUNBREAK FEVER — Wide tools, infinite heat/salt & 2x Warmth!">
+            <span>☀️ FEVER</span>
+            <span id="hud-fever-sec" class="mono-val">7s</span>
+          </div>
         </div>
 
         <div class="hud-group hud-center" id="hud-shift-panel">
@@ -71,11 +75,14 @@
             <span class="meter-label">HEALTH</span>
             <span id="hud-hearts" class="hearts-val">❤️❤️❤️</span>
           </div>
-          <div class="meter-block" title="Cleared snow score & Flow combo">
+          <div class="meter-block" title="Cleared snow score, Flow combo & Sunbreak Fever charge">
             <span class="meter-label">WARMTH</span>
             <div class="score-row">
               <span id="hud-score" class="mono-val">0</span>
               <span id="hud-combo" class="combo-tag hidden">x2</span>
+            </div>
+            <div class="fever-track" title="Sunbreak Fever Charge — fills to 100% for 7s of 2x wide-tool bliss!">
+              <div id="hud-fever-fill" class="fever-fill"></div>
             </div>
           </div>
         </div>
