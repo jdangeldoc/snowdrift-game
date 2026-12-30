@@ -71,6 +71,8 @@ export function getToolDef(id: ToolId): ToolDef {
 export interface ToolAvailability {
   thermalReady: boolean;
   saltReady: boolean;
+  feverActive?: boolean;
+  steamBlastReady?: boolean;
 }
 
 export interface ToolStepResult {
@@ -83,6 +85,8 @@ export interface ToolStepResult {
   thermalActive: boolean;
   monstersHit: number;
   monstersDefeated: number;
+  defeatedMonsters: Array<{ x: number; y: number; isLarge: boolean }>;
+  steamBlastPos: { x: number; y: number } | null;
 }
 
 export function applyTool(
@@ -103,6 +107,8 @@ export function applyTool(
     thermalActive: false,
     monstersHit: 0,
     monstersDefeated: 0,
+    defeatedMonsters: [],
+    steamBlastPos: null,
   };
 
   if (!pointer.inside || toolId === 'rcplow') return result;
@@ -131,6 +137,8 @@ export function applyTool(
   }
 
   const tool = getToolDef(toolId);
+  const feverScale = availability.feverActive ? 1.35 : 1.0;
+  const effRadius = tool.radius * feverScale;
   const segDx = pointer.x - pointer.prevX;
   const segDy = pointer.y - pointer.prevY;
   const segDist = Math.hypot(segDx, segDy);
@@ -143,7 +151,7 @@ export function applyTool(
 
   if (!active) return result;
 
-  const boost = pointer.down ? 1.42 : 1.0;
+  const boost = (pointer.down ? 1.42 : 1.0) * (availability.feverActive ? 1.3 : 1.0);
   const speedNorm = Math.min(2.4, Math.max(0.65, pointer.speed / 280));
   const dirX = pointer.facing;
 
@@ -208,10 +216,10 @@ export function applyTool(
     const py = pointer.prevY + segDy * t;
 
     for (const ledge of world.ledges) {
-      if (px < ledge.x - tool.radius || px > ledge.x + ledge.width + tool.radius) continue;
+      if (px < ledge.x - effRadius || px > ledge.x + ledge.width + effRadius) continue;
 
-      const minCol = Math.max(0, Math.floor((px - tool.radius - ledge.x) / ledge.colWidth));
-      const maxCol = Math.min(ledge.cols - 1, Math.ceil((px + tool.radius - ledge.x) / ledge.colWidth));
+      const minCol = Math.max(0, Math.floor((px - effRadius - ledge.x) / ledge.colWidth));
+      const maxCol = Math.min(ledge.cols - 1, Math.ceil((px + effRadius - ledge.x) / ledge.colWidth));
 
       for (let i = minCol; i <= maxCol; i++) {
         const cx = ledge.x + (i + 0.5) * ledge.colWidth;
@@ -224,9 +232,9 @@ export function applyTool(
         const clampedY = Math.max(surfaceY, Math.min(colBaseY, py));
         const dy = py - clampedY;
         const dist = Math.hypot(dx, dy);
-        if (dist > tool.radius) continue;
+        if (dist > effRadius) continue;
 
-        const falloff = Math.pow(1 - dist / tool.radius, 0.65);
+        const falloff = Math.pow(1 - dist / effRadius, 0.65);
 
         if (toolId === 'rake') {
           if (ledge.ice[i] > 0.6) {
@@ -366,6 +374,29 @@ export function applyTool(
             );
           }
         } else if (toolId === 'thermal') {
+          // TOOL ALCHEMY COMBO: Salt + Heater Flame = FLASH STEAM BLAST (210px vaporize!)
+          if (availability.steamBlastReady && !result.steamBlastPos && ledge.salt[i] > 0.08 && depth > 0.25) {
+            const blasted = world.triggerSteamBlastAt(ledge, cx, 210);
+            result.snowRemoved += blasted;
+            result.iceMelted += blasted * 0.6;
+            result.steamBlastPos = { x: cx, y: surfaceY };
+            // Shockwave damages & knocks back nearby monsters!
+            for (const m of monsters) {
+              if (!m.knockedOff && Math.hypot(m.x - cx, m.y - surfaceY) < 220) {
+                m.hp -= 12;
+                m.vx += Math.sign(m.x - cx || 1) * 320;
+                m.hitFlash = 0.35;
+                if (m.hp <= 0) {
+                  m.knockedOff = true;
+                  m.vy = -260;
+                  result.monstersDefeated++;
+                  result.defeatedMonsters.push({ x: m.x, y: m.y, isLarge: m.isLarge });
+                }
+              }
+            }
+            continue;
+          }
+
           // STRONGER FIRE / HEATER: Melts BOTH ice & snow fast during its 7s ON window!
           const meltIce = Math.min(ledge.ice[i], 68 * stepDt * falloff * boost);
           const meltPacked = Math.min(ledge.packed[i], 105 * stepDt * falloff * boost);
@@ -446,6 +477,7 @@ export function applyTool(
         m.vx = dirX * 260;
         m.vy = -240;
         result.monstersDefeated++;
+        result.defeatedMonsters.push({ x: m.x, y: m.y, isLarge: m.isLarge });
         for (let k = 0; k < 18; k++) {
           world.spawnParticle(
             m.x,

@@ -1,5 +1,7 @@
 import type {
   AmbientVehicle,
+  BlastRing,
+  FloatingPopup,
   HazardProjectile,
   LedgeState,
   LevelDef,
@@ -33,6 +35,11 @@ export interface RenderContextState {
   secretCave: SecretCaveState;
   broomFinishActive: boolean;
   broomFinishPct: number;
+  popups: FloatingPopup[];
+  blastRings: BlastRing[];
+  feverActive: boolean;
+  feverTimer: number;
+  dangerLevel: number;
   monsterSlowTimer: number;
   thermalCooldown: number;
   thermalFuel: number;
@@ -74,6 +81,11 @@ export class GameRenderer {
     // 1. Sky & Backdrop
     this.drawSky(ctx, width, height, s.blizzardIntensity, s.dawnProgress, s.level.id);
 
+    // 1b. Sunbreak Fever Golden God-Rays piercing the winter sky!
+    if (s.feverActive) {
+      this.drawSunbreakRays(ctx, width, height, s.feverTimer, s.time);
+    }
+
     // 2. Backdrop Silhouette or Screenshot Homage Card
     if (s.level.id > 1) {
       this.drawCitySilhouette(ctx, width, height, s.dawnProgress);
@@ -81,9 +93,9 @@ export class GameRenderer {
       this.drawScreenshotHomageCards(ctx, width, height, s.time);
     }
 
-    // 3. Ledges (both Flat & Curved Arch/Wave/Dip Architectural Surfaces!)
+    // 3. Ledges (with Visual Contrast Reveal: warm glowing lights bloom as snow is swept off!)
     for (const ledge of s.world.ledges) {
-      this.drawLedge(ctx, ledge, s.time);
+      this.drawLedge(ctx, ledge, s.world, s.time);
     }
 
     // 4. Snowmen nestled behind the front snow rim
@@ -133,12 +145,20 @@ export class GameRenderer {
       this.drawSnownado(ctx, s.snownado, s.time);
     }
 
-    // 9. All Particles
+    // 9. All Particles + Expanding Shockwave Blast Rings
     this.drawParticles(ctx, s.world);
+    if (s.blastRings.length > 0) {
+      this.drawBlastRings(ctx, s.blastRings);
+    }
 
     // 10. Blizzard atmospheric haze & wind streaks
     if (s.blizzardIntensity > 0.04) {
       this.drawBlizzardOverlay(ctx, width, height, s.blizzardIntensity, s.windX, s.time);
+    }
+
+    // 10a0. Near-Miss Crystalline Frost Creep on Viewport Corners (>=78% Snow Load!)
+    if (s.dangerLevel > 0.02) {
+      this.drawFrostCreepOverlay(ctx, width, height, s.dangerLevel, s.time);
     }
 
     // 10a. Clickable Floating Helper Bell (Last 4 levels — tap to summon Little Sweeper!)
@@ -149,6 +169,11 @@ export class GameRenderer {
     // 10a2. Level 8 Dawn Broom Finish Banner & Golden Shimmer
     if (s.broomFinishActive) {
       this.drawBroomFinishBanner(ctx, width, height, s.broomFinishPct, s.activeTool === 'rake', s.time);
+    }
+
+    // 10a3. Punchy Elastic Floating Score & Celebration Popups!
+    if (s.popups.length > 0) {
+      this.drawFloatingPopups(ctx, s.popups);
     }
 
     // 10b. Super Slow-Mo crystalline time-freeze border tint
@@ -283,7 +308,7 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  private drawLedge(ctx: CanvasRenderingContext2D, ledge: LedgeState, time: number): void {
+  private drawLedge(ctx: CanvasRenderingContext2D, ledge: LedgeState, world: SnowWorld, time: number): void {
     const { x, y, width, config, cols, colWidth, baseY } = ledge;
     const h = config.height;
     const isCurved = Boolean(config.curve && (config.curveAmp ?? 0) !== 0);
@@ -453,6 +478,37 @@ export class GameRenderer {
         ctx.arc(lx, ly - 46, 4.5, 0, Math.PI * 2);
         ctx.fill();
       }
+    }
+
+    // VISUAL CONTRAST REVEAL (Phase 1 Dopamine Pearl):
+    // Warm golden string lights & glowing edge trim bloom alive right where you sweep the snow clean!
+    const bulbSpacing = Math.max(5, Math.floor(cols / 11));
+    for (let i = 2; i < cols - 2; i += bulbSpacing) {
+      const depth = world.getTotalDepth(ledge, i);
+      const cleanFactor = Math.max(0, Math.min(1, 1 - depth / 11));
+      const twinkle = 0.84 + 0.16 * Math.sin(time * 4.5 + i * 0.9);
+      const bx = x + (i + 0.5) * colWidth;
+      const by = baseY[i] + Math.min(h * 0.42, 8);
+      const alpha = (0.14 + cleanFactor * 0.86) * twinkle;
+
+      if (cleanFactor > 0.25) {
+        const haloR = 11 + cleanFactor * 15;
+        const glow = ctx.createRadialGradient(bx, by, 1, bx, by, haloR);
+        glow.addColorStop(0, `rgba(253, 224, 71, ${(0.52 * cleanFactor * twinkle).toFixed(3)})`);
+        glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(bx, by, haloR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.fillStyle =
+        cleanFactor > 0.55
+          ? `rgba(254, 240, 138, ${alpha.toFixed(3)})`
+          : `rgba(245, 158, 11, ${(alpha * 0.65).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(bx, by, 2.2 + cleanFactor * 1.4, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     ctx.restore();
@@ -1443,6 +1499,128 @@ export class GameRenderer {
     this.roundRect(ctx, barX, by + 36, Math.max(6, (barW * pct) / 100), 8, 4);
     ctx.fill();
 
+    ctx.restore();
+  }
+
+  /** Diagonal golden god-rays slanting across the sky during 7s Sunbreak Fever! */
+  private drawSunbreakRays(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    feverTimer: number,
+    time: number
+  ): void {
+    const fade = Math.min(1, feverTimer * 1.2);
+    ctx.save();
+
+    // Warm golden ambient wash
+    const wash = ctx.createLinearGradient(0, 0, w * 0.65, h * 0.85);
+    wash.addColorStop(0, `rgba(253, 224, 71, ${(0.22 * fade).toFixed(3)})`);
+    wash.addColorStop(0.55, `rgba(251, 191, 36, ${(0.08 * fade).toFixed(3)})`);
+    wash.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, w, h);
+
+    // 4 soft shimmering diagonal sunbeams
+    for (let i = 0; i < 4; i++) {
+      const sway = Math.sin(time * 1.4 + i * 1.7) * 28;
+      const topX = w * (0.06 + i * 0.22) + sway;
+      const rayW = 75 + (i % 2) * 45;
+      const grad = ctx.createLinearGradient(topX, 0, topX + 260, h * 0.88);
+      grad.addColorStop(0, `rgba(254, 249, 195, ${(0.22 * fade).toFixed(3)})`);
+      grad.addColorStop(0.7, `rgba(253, 224, 71, ${(0.06 * fade).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(253, 224, 71, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(topX, -20);
+      ctx.lineTo(topX + rayW, -20);
+      ctx.lineTo(topX + rayW + 310, h);
+      ctx.lineTo(topX + 210, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** Crystalline blue-white frost creeping inward from viewport corners during high snow danger! */
+  private drawFrostCreepOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    danger: number,
+    time: number
+  ): void {
+    const pulse = 0.88 + 0.12 * Math.sin(time * 7);
+    const reach = (70 + danger * 115) * pulse;
+    ctx.save();
+
+    const corners = [
+      [0, 0, 1, 1],
+      [w, 0, -1, 1],
+      [0, h, 1, -1],
+      [w, h, -1, -1],
+    ];
+    for (const [cx, cy, dx, dy] of corners) {
+      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, reach);
+      g.addColorStop(0, `rgba(186, 230, 253, ${(0.52 * danger).toFixed(3)})`);
+      g.addColorStop(0.5, `rgba(56, 189, 248, ${(0.22 * danger).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+
+      // Delicate crystalline frost needles radiating from corner
+      ctx.strokeStyle = `rgba(224, 242, 254, ${(0.55 * danger).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      for (let k = 0; k < 5; k++) {
+        const ang = (k / 4) * (Math.PI * 0.44) + 0.06;
+        const len = reach * (0.42 + (k % 2) * 0.25);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(ang) * len * dx, cy + Math.sin(ang) * len * dy);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Expanding luminous shockwave rings for Flash Steam Blast, 92% Snap, Clutch Save & Sunbreak! */
+  private drawBlastRings(ctx: CanvasRenderingContext2D, rings: BlastRing[]): void {
+    ctx.save();
+    for (const r of rings) {
+      const alpha = Math.max(0, 1 - r.life / r.maxLife);
+      ctx.strokeStyle = r.color;
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.lineWidth = 2 + alpha * 6;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.radius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Punchy elastic floating celebration popups (+500 GLEAMING, STEAM BLAST, CLUTCH SAVE, SUNBREAK!) */
+  private drawFloatingPopups(ctx: CanvasRenderingContext2D, popups: FloatingPopup[]): void {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const p of popups) {
+      const t = p.life / p.maxLife;
+      // Elastic pop-in over first 14%, smooth fade-out over final 35%
+      const popScale =
+        t < 0.14 ? 0.55 + Math.sin((t / 0.14) * Math.PI * 0.68) * 0.68 : 1.0;
+      const alpha = t > 0.65 ? Math.max(0, (1 - t) / 0.35) : 1;
+      const fontSize = Math.round(16 * p.scale * popScale);
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.font = `800 ${fontSize}px Inter, sans-serif`;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.strokeText(p.text, p.x, p.y);
+      ctx.fillStyle = p.color;
+      ctx.fillText(p.text, p.x, p.y);
+      ctx.restore();
+    }
     ctx.restore();
   }
 

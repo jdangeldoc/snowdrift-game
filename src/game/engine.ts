@@ -1,4 +1,4 @@
-import type { HudSnapshot, LevelDef, PointerState, ToolId } from './types';
+import type { BlastRing, FloatingPopup, HudSnapshot, LevelDef, PointerState, ToolId } from './types';
 import { LEVELS } from './levels';
 import { SnowWorld } from './snow';
 import { WeatherSystem } from './weather';
@@ -75,6 +75,20 @@ export class GameEngine {
   private broomNudgeCooldown = 0;
   private activeCanvasPointerId: number | null = null;
   private shakeMag = 0;
+
+  // Phase 1 Dopamine & Game-Feel Juice State
+  private popups: FloatingPopup[] = [];
+  private blastRings: BlastRing[] = [];
+  private nextPopupId = 1;
+  private hitStopTimer = 0;
+  private feverCharge = 0; // 0..100
+  private feverTimer = 0; // 0..7s active Sunbreak Fever
+  private steamBlastCooldown = 0;
+  private streakAccumulator = 0;
+  private pentatonicStep = 0;
+  private dangerLevel = 0; // 0..1 smooth frost-creep intensity
+  private wasInDanger = false;
+  private clutchCooldown = 0;
   private elapsed = 0;
   private lastHudPush = 0;
   private rafId = 0;
@@ -119,6 +133,39 @@ export class GameEngine {
 
   get currentLevel(): LevelDef {
     return LEVELS[this.levelIndex] ?? LEVELS[0];
+  }
+
+  getTimeRemaining(): number {
+    return this.timeRemaining;
+  }
+
+  private addPopup(x: number, y: number, text: string, color: string, scale = 1): void {
+    const cx = Math.max(96, Math.min(this.world.width - 96, x));
+    const cy = Math.max(88, Math.min(this.world.height - 110, y));
+    this.popups.push({
+      id: this.nextPopupId++,
+      x: cx,
+      y: cy,
+      text,
+      color,
+      scale,
+      life: 0,
+      maxLife: 1.35,
+    });
+    if (this.popups.length > 18) this.popups.shift();
+  }
+
+  private addBlastRing(x: number, y: number, maxRadius: number, color: string): void {
+    this.blastRings.push({
+      x,
+      y,
+      radius: 16,
+      maxRadius,
+      color,
+      life: 0,
+      maxLife: 0.48,
+    });
+    if (this.blastRings.length > 12) this.blastRings.shift();
   }
 
   getUnlockedTools(): ToolId[] {
@@ -206,6 +253,17 @@ export class GameEngine {
     this.broomFinishProgress = 0;
     this.broomNudgeCooldown = 0;
     this.shakeMag = 0;
+    this.popups = [];
+    this.blastRings = [];
+    this.hitStopTimer = 0;
+    this.feverCharge = 0;
+    this.feverTimer = 0;
+    this.steamBlastCooldown = 0;
+    this.streakAccumulator = 0;
+    this.pentatonicStep = 0;
+    this.dangerLevel = 0;
+    this.wasInDanger = false;
+    this.clutchCooldown = 0;
 
     const unlocked = this.getUnlockedTools();
     if (!unlocked.includes(this.activeTool)) {
@@ -340,6 +398,50 @@ export class GameEngine {
     // Slow all screens past the midpoint (Levels 5–8) down by 20%!
     const latePace = level.id >= 5 ? 0.8 : 1.0;
 
+    // Step floating popups & shockwave rings every frame (even across micro hit-stop!)
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const p = this.popups[i];
+      p.life += dt;
+      p.y -= 42 * dt;
+      if (p.life >= p.maxLife) this.popups.splice(i, 1);
+    }
+    for (let i = this.blastRings.length - 1; i >= 0; i--) {
+      const br = this.blastRings[i];
+      br.life += dt;
+      const t = Math.min(1, br.life / br.maxLife);
+      br.radius = 16 + (br.maxRadius - 16) * (1 - Math.pow(1 - t, 3));
+      if (br.life >= br.maxLife) this.blastRings.splice(i, 1);
+    }
+
+    // 40ms Hit-Stop micro-freeze on huge impacts (Steam Blast, Boss KO, Crazy Snowball!)
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      return;
+    }
+
+    if (this.steamBlastCooldown > 0) this.steamBlastCooldown = Math.max(0, this.steamBlastCooldown - dt);
+    if (this.clutchCooldown > 0) this.clutchCooldown = Math.max(0, this.clutchCooldown - dt);
+
+    // Sunbreak Fever Mode timer (7s of golden wide-tool 2x bliss!)
+    const feverActive = this.feverTimer > 0;
+    if (feverActive) {
+      this.feverTimer = Math.max(0, this.feverTimer - dt);
+      this.feverCharge = (this.feverTimer / 7) * 100;
+      if (Math.random() < dt * 16) {
+        this.world.spawnParticle(
+          Math.random() * this.world.width,
+          Math.random() * this.world.height * 0.78,
+          18 + Math.random() * 24,
+          -24 - Math.random() * 34,
+          2.6 + Math.random() * 2.2,
+          'warmth',
+          0.95,
+          0,
+          0.08
+        );
+      }
+    }
+
     // 18-second Heavy Plow Truck cooldown
     if (this.plowCooldown > 0) {
       this.plowCooldown = Math.max(0, this.plowCooldown - dt);
@@ -370,10 +472,11 @@ export class GameEngine {
       this.monsterSlowTimer = Math.max(0, this.monsterSlowTimer - dt);
     }
 
-    // Weather spawning & gusts (20% slower past midpoint; gentle flurries during Level 8 Dawn Broom Finish)
-    this.weather.update(dt * (this.broomFinishActive ? 0.25 : latePace), level, this.world, this.zenMode);
+    // Weather spawning & gusts (20% slower past midpoint; calmed during Sunbreak Fever & Level 8 Dawn)
+    const weatherPace = this.broomFinishActive ? 0.25 : feverActive ? latePace * 0.55 : latePace;
+    this.weather.update(dt * weatherPace, level, this.world, this.zenMode);
 
-    // Apply player tool (with Heater 7s/5s & Salt 10s/reload availability!)
+    // Apply player tool (with Heater 7s/5s, Salt 10s/reload, Sunbreak Fever +35% width, & Salt+Heater Steam Blast!)
     const toolRes = applyTool(
       this.activeTool,
       this.pointer,
@@ -381,13 +484,33 @@ export class GameEngine {
       this.entities.monsters,
       dt,
       {
-        thermalReady: this.thermalCooldown <= 0 && this.thermalFuel > 0,
-        saltReady: this.saltReloadTimer <= 0 && this.saltSupply > 0,
+        thermalReady: feverActive || (this.thermalCooldown <= 0 && this.thermalFuel > 0),
+        saltReady: feverActive || (this.saltReloadTimer <= 0 && this.saltSupply > 0),
+        feverActive,
+        steamBlastReady: this.steamBlastCooldown <= 0,
       }
     );
 
-    // Drain Heater fuel when firing (7s ON -> 5s OFF!)
-    if (toolRes.thermalActive && this.thermalCooldown <= 0) {
+    // TOOL ALCHEMY: Salt + Heater Flame = FLASH STEAM BLAST!
+    if (toolRes.steamBlastPos) {
+      const bp = toolRes.steamBlastPos;
+      this.steamBlastCooldown = 0.85;
+      this.hitStopTimer = 0.044;
+      this.shakeMag = Math.max(this.shakeMag, 10.5);
+      const pts = Math.round(600 * this.combo * (feverActive ? 2 : 1));
+      this.score += pts;
+      if (!feverActive) this.feverCharge = Math.min(100, this.feverCharge + 18);
+      this.audio.playSteamBlast();
+      this.audio.playChordBurst(true);
+      this.audio.triggerHaptic(24);
+      this.addBlastRing(bp.x, bp.y, 220, '#38bdf8');
+      this.addBlastRing(bp.x, bp.y, 155, '#fde047');
+      this.addPopup(bp.x, bp.y - 24, `💨 STEAM BLAST! +${pts}`, '#fef08a', 1.35);
+      this.callbacks.onToast('💨 TOOL ALCHEMY: Salt + Heater triggered a FLASH STEAM BLAST!');
+    }
+
+    // Drain Heater fuel when firing (7s ON -> 5s OFF! Paused during Sunbreak Fever!)
+    if (!feverActive && toolRes.thermalActive && this.thermalCooldown <= 0) {
       this.thermalFuel = Math.max(0, this.thermalFuel - dt);
       if (this.thermalFuel <= 0) {
         this.thermalCooldown = THERMAL_OFF_COOLDOWN;
@@ -396,8 +519,8 @@ export class GameEngine {
       }
     }
 
-    // Drain Salt Shaker supply every 10s -> reload wait!
-    if (toolRes.saltSprinkled && this.saltReloadTimer <= 0) {
+    // Drain Salt Shaker supply every 10s -> reload wait! (Paused during Sunbreak Fever!)
+    if (!feverActive && toolRes.saltSprinkled && this.saltReloadTimer <= 0) {
       this.saltSupply = Math.max(0, this.saltSupply - dt);
       if (this.saltSupply <= 0) {
         this.saltReloadTimer = SALT_RELOAD_WAIT;
@@ -436,9 +559,15 @@ export class GameEngine {
 
     if (entRes.magicSnowballHit) {
       this.monsterSlowTimer = MONSTER_SLOW_DURATION;
-      this.score += 500 * this.combo;
-      this.audio.playChime(1.45);
+      this.hitStopTimer = 0.04;
+      const pts = Math.round(500 * this.combo * (feverActive ? 2 : 1));
+      this.score += pts;
+      if (!feverActive) this.feverCharge = Math.min(100, this.feverCharge + 16);
+      this.audio.playChordBurst(true);
       this.audio.playWhoosh();
+      this.audio.triggerHaptic(18);
+      this.addBlastRing(this.pointer.x, this.pointer.y, 175, '#7dd3fc');
+      this.addPopup(this.pointer.x, this.pointer.y - 24, `⏱ SLOW-MO 10s! +${pts}`, '#fef08a', 1.3);
       this.callbacks.onToast('⏱ CRAZY SNOWBALL HIT! All monsters slowed for 10 seconds!');
     }
 
@@ -466,15 +595,53 @@ export class GameEngine {
     );
 
     if (toolRes.iceHit) this.audio.playIceClink();
-    if (toolRes.iceShattered > 0.25) this.audio.playIceShatter();
-    if (toolRes.iceMelted > 0.1 || fieldRes.saltMelted > 0.45) this.audio.playMeltSizzle();
-    if (fieldRes.newlyCleared > 0) {
-      this.audio.playChime(1.12);
-      this.score += fieldRes.newlyCleared * 250 * this.combo;
+    if (toolRes.iceShattered > 0.25) {
+      this.audio.playIceShatter();
+      this.audio.triggerHaptic(10);
     }
-    if (toolRes.monstersDefeated > 0) {
-      this.audio.playChime(1.38);
-      this.score += toolRes.monstersDefeated * 350 * this.combo;
+    if (toolRes.iceMelted > 0.1 || fieldRes.saltMelted > 0.45) this.audio.playMeltSizzle();
+
+    // 92% Completion Snap Celebration!
+    if (fieldRes.snappedLedges.length > 0) {
+      this.audio.playChordBurst(false);
+      this.audio.triggerHaptic(14);
+      for (const snap of fieldRes.snappedLedges) {
+        const pts = Math.round(500 * this.combo * (feverActive ? 2 : 1));
+        this.score += pts;
+        this.addBlastRing(snap.x, snap.y + 18, 165, '#fbbf24');
+        this.addPopup(snap.x, snap.y, `✨ GLEAMING! +${pts}`, '#fde68a', 1.25);
+      }
+      if (!feverActive) {
+        this.feverCharge = Math.min(100, this.feverCharge + fieldRes.snappedLedges.length * 14);
+      }
+    }
+
+    // Monster Knock-Off Popups & Boss Hit-Stop!
+    if (toolRes.defeatedMonsters.length > 0) {
+      this.audio.playPentatonicStep(Math.min(8, this.pentatonicStep + 2));
+      for (const dm of toolRes.defeatedMonsters) {
+        const pts = Math.round((dm.isLarge ? 750 : 350) * this.combo * (feverActive ? 2 : 1));
+        this.score += pts;
+        this.addPopup(dm.x, dm.y - 18, dm.isLarge ? `💥 BOSS KO! +${pts}` : `💥 +${pts}`, '#7dd3fc', dm.isLarge ? 1.35 : 1.1);
+        if (dm.isLarge) {
+          this.hitStopTimer = 0.044;
+          this.shakeMag = Math.max(this.shakeMag, 9);
+          this.audio.triggerHaptic(24);
+        }
+      }
+      if (!feverActive) {
+        this.feverCharge = Math.min(100, this.feverCharge + toolRes.defeatedMonsters.length * 12);
+      }
+    }
+
+    // Musical Pentatonic Pitch-Climbing Combo Chimes as you sweep!
+    if (toolRes.snowRemoved > 0.25) {
+      this.streakAccumulator += toolRes.snowRemoved;
+      if (this.streakAccumulator >= 38) {
+        this.streakAccumulator = 0;
+        this.audio.playPentatonicStep(this.pentatonicStep);
+        this.pentatonicStep = Math.min(8, this.pentatonicStep + 1);
+      }
     }
     if (entRes.yetiStomp) {
       this.shakeMag = Math.max(this.shakeMag, 6.5);
@@ -547,17 +714,64 @@ export class GameEngine {
       entRes.truckSnowRemoved;
 
     if (gainedSnow > 0.25) {
-      this.comboTimer = 1.7;
-      this.score += Math.round(gainedSnow * 1.6 * this.combo);
+      this.comboTimer = 1.75;
+      this.score += Math.round(gainedSnow * 1.6 * this.combo * (feverActive ? 2 : 1));
       this.combo = Math.min(8, this.combo + dt * 0.45);
+      if (!feverActive) {
+        this.feverCharge = Math.min(100, this.feverCharge + Math.min(24, gainedSnow * 0.085));
+      }
     } else {
       this.comboTimer -= dt;
       if (this.comboTimer <= 0) {
         this.combo = Math.max(1, this.combo - dt * 2.2);
+        this.pentatonicStep = 0;
+        this.streakAccumulator = 0;
+        if (!feverActive) {
+          this.feverCharge = Math.max(0, this.feverCharge - dt * 2.2);
+        }
       }
     }
+
+    // Trigger 7-second SUNBREAK FEVER MODE at 100% Warmth Charge!
+    if (!feverActive && this.feverCharge >= 100 && !this.ended) {
+      this.feverTimer = 7.0;
+      this.feverCharge = 100;
+      this.shakeMag = Math.max(this.shakeMag, 6);
+      this.audio.playChordBurst(true);
+      this.audio.triggerHaptic(22);
+      this.addBlastRing(this.world.width * 0.5, this.world.height * 0.36, 340, '#fde047');
+      this.addPopup(this.world.width * 0.5, this.world.height * 0.28, '☀️ SUNBREAK FEVER! 2x', '#fef08a', 1.48);
+      this.callbacks.onToast('☀️ SUNBREAK FEVER! Wide tools, infinite heat/salt & 2x Warmth for 7s!');
+    }
+
     if (entRes.ambientBonus > 0) {
-      this.score += entRes.ambientBonus;
+      const bonus = entRes.ambientBonus * (feverActive ? 2 : 1);
+      this.score += bonus;
+      this.addPopup(this.world.width * 0.5, this.world.height * 0.72, `🚌 +${bonus}`, '#fde68a', 1.15);
+    }
+
+    // Near-Miss Frost Creep (>=78% load) + CLUTCH SAVE (+1,000 when pulling back below 56%!)
+    const { load: curLoad } = this.world.computeSnowLoad();
+    const dangerTarget =
+      !this.zenMode && !this.broomFinishActive && !this.ended && curLoad >= 0.78
+        ? Math.min(1, (curLoad - 0.78) / 0.2)
+        : 0;
+    this.dangerLevel += (dangerTarget - this.dangerLevel) * Math.min(1, dt * 4.5);
+    if (dangerTarget > 0.22) {
+      this.audio.playHeartbeatTick(dangerTarget);
+    }
+    if (!this.zenMode && !this.broomFinishActive && curLoad >= 0.82) {
+      this.wasInDanger = true;
+    } else if (this.wasInDanger && curLoad <= 0.56 && this.clutchCooldown <= 0 && !this.ended) {
+      this.wasInDanger = false;
+      this.clutchCooldown = 14;
+      const pts = Math.round(1000 * (feverActive ? 2 : 1));
+      this.score += pts;
+      this.audio.playChordBurst(true);
+      this.audio.triggerHaptic(20);
+      this.addBlastRing(this.world.width * 0.5, this.world.height * 0.5, 290, '#34d399');
+      this.addPopup(this.world.width * 0.5, this.world.height * 0.32, `🔥 CLUTCH SAVE! +${pts}`, '#6ee7b7', 1.45);
+      this.callbacks.onToast('🔥 CLUTCH SAVE! Rescued from the blizzard brink (+1,000 Warmth)!');
     }
 
     if (!this.zenMode && !this.ended) {
@@ -664,6 +878,11 @@ export class GameEngine {
       secretCave: this.entities.secretCave,
       broomFinishActive: this.broomFinishActive,
       broomFinishPct: Math.round(this.broomFinishProgress * 100),
+      popups: this.popups,
+      blastRings: this.blastRings,
+      feverActive: this.feverTimer > 0,
+      feverTimer: this.feverTimer,
+      dangerLevel: this.dangerLevel,
       monsterSlowTimer: this.monsterSlowTimer,
       thermalCooldown: this.thermalCooldown,
       thermalFuel: this.thermalFuel,
@@ -701,6 +920,10 @@ export class GameEngine {
       snownadoActive: this.entities.snownado.active,
       broomFinishActive: this.broomFinishActive,
       broomFinishPct: Math.round(this.broomFinishProgress * 100),
+      feverCharge: Math.round(this.feverCharge),
+      feverActive: this.feverTimer > 0,
+      feverTimer: this.feverTimer,
+      dangerLevel: this.dangerLevel,
       zenMode: this.zenMode,
       activeTool: this.activeTool,
       unlockedTools: this.getUnlockedTools(),

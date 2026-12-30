@@ -19,6 +19,9 @@ const hudSlowmoSec = document.getElementById('hud-slowmo-sec') as HTMLElement;
 const hudSnownadoBadge = document.getElementById('hud-snownado-badge') as HTMLElement;
 const hudBroomBadge = document.getElementById('hud-broom-badge') as HTMLElement;
 const hudBroomPct = document.getElementById('hud-broom-pct') as HTMLElement;
+const hudFeverBadge = document.getElementById('hud-fever-badge') as HTMLElement;
+const hudFeverSec = document.getElementById('hud-fever-sec') as HTMLElement;
+const hudFeverFill = document.getElementById('hud-fever-fill') as HTMLElement;
 const hudShiftPanel = document.getElementById('hud-shift-panel') as HTMLElement;
 const hudTimer = document.getElementById('hud-timer') as HTMLElement;
 const hudLoadPct = document.getElementById('hud-load-pct') as HTMLElement;
@@ -148,6 +151,15 @@ function renderHud(hud: HudSnapshot): void {
   } else {
     hudBroomBadge.classList.add('hidden');
   }
+
+  if (hud.feverActive) {
+    hudFeverBadge.classList.remove('hidden');
+    hudFeverSec.textContent = `${Math.ceil(hud.feverTimer)}s`;
+  } else {
+    hudFeverBadge.classList.add('hidden');
+  }
+  hudFeverFill.style.width = `${Math.min(100, Math.max(0, hud.feverCharge))}%`;
+  hudFeverFill.classList.toggle('active', hud.feverActive);
 
   hudShiftPanel.style.opacity = hud.zenMode ? '0.45' : '1';
   hudTimer.textContent = hud.zenMode
@@ -364,6 +376,20 @@ function openShiftEndModal(won: boolean, level: LevelDef, score: number, failRea
   const isMidpoint = won && level.id === 4;
   const isFinale = won && level.id === 8;
 
+  // Zeigarnik "So Close!" framing on failure so immediate replay feels irresistible
+  const secLeft = Math.max(1, Math.ceil(engine.getTimeRemaining()));
+  const pctSurvived = Math.max(
+    1,
+    Math.min(99, Math.round(((level.durationSec - secLeft) / Math.max(1, level.durationSec)) * 100))
+  );
+  const soCloseHtml = !won
+    ? `<div class="so-close-chip">${
+        secLeft <= 18
+          ? `🔥 SO CLOSE — only ${secLeft}s left until shift clear! (${score.toLocaleString()} Warmth)`
+          : `⚡ You conquered ${pctSurvived}% of ${level.name} (${score.toLocaleString()} Warmth) — tip: Salt + Heater triggers a Steam Blast!`
+      }</div>`
+    : '';
+
   modalCard.innerHTML = `
     <div class="modal-header">
       <div>
@@ -390,14 +416,15 @@ function openShiftEndModal(won: boolean, level: LevelDef, score: number, failRea
                   ? `You kept <strong>${level.name}</strong> clear through the storm with <strong>${score.toLocaleString()}</strong> Warmth Points.`
                   : failReason
                     ? failReason
-                    : `The snowdrifts overwhelmed <strong>${level.name}</strong>. Use Salt/Heater on cyan ice, Sweeper/Blower on snow, and Plows during blizzards!`
+                    : `The snowdrifts overwhelmed <strong>${level.name}</strong>. Use Salt + Heater for explosive Steam Blasts, and keep clearing to spark Sunbreak Fever!`
           }
         </div>
+        ${soCloseHtml}
       </div>
     </div>
     <div class="modal-actions">
       <button id="end-levels" class="btn-secondary">All Levels</button>
-      <button id="end-retry" class="btn-secondary">Replay</button>
+      <button id="end-retry" class="${won ? 'btn-secondary' : 'btn-primary'}">${won ? 'Replay' : '⚡ Instant Retry'}</button>
       ${
         isMidpoint
           ? '<button id="end-next" class="btn-secondary">Skip to Level 5</button><button id="end-bonus-bobsled" class="btn-primary">🛷 Play Bobsled Bonus!</button>'
@@ -558,6 +585,9 @@ window.addEventListener('keydown', (e) => {
     engine.audio.setMuted(!engine.audio.muted);
   } else if (e.key === 'Escape' && !modalOverlay.classList.contains('hidden')) {
     closeModal();
+  } else if (e.key === 'Enter' && engine.ended && !modalOverlay.classList.contains('hidden')) {
+    modalOverlay.classList.add('hidden');
+    engine.loadLevel(engine.levelIndex, false);
   }
 });
 

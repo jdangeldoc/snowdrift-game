@@ -212,6 +212,27 @@ export interface SecretCaveState {
   pulsePhase: number;
 }
 
+export interface FloatingPopup {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  scale: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface BlastRing {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
 export interface LevelDef {
   id: number;
   name: string;
@@ -271,6 +292,10 @@ export interface HudSnapshot {
   snownadoActive: boolean;
   broomFinishActive: boolean;
   broomFinishPct: number;
+  feverCharge: number;
+  feverActive: boolean;
+  feverTimer: number;
+  dangerLevel: number;
   zenMode: boolean;
   activeTool: ToolId;
   unlockedTools: ToolId[];

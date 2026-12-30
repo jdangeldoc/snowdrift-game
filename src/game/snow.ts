@@ -207,14 +207,55 @@ export class SnowWorld {
     }
   }
 
-  /** Angle-of-repose relaxation, lateral wind drift, active salt melting (ICE ONLY), and sleet freezing */
+  /** Tool Alchemy: Salt + Heater Flame triggers a massive 210px FLASH STEAM BLAST! */
+  triggerSteamBlastAt(ledge: LedgeState, centerX: number, radius = 210): number {
+    let removed = 0;
+    const minCol = Math.max(0, Math.floor((centerX - radius - ledge.x) / ledge.colWidth));
+    const maxCol = Math.min(ledge.cols - 1, Math.ceil((centerX + radius - ledge.x) / ledge.colWidth));
+    for (let c = minCol; c <= maxCol; c++) {
+      const cx = ledge.x + (c + 0.5) * ledge.colWidth;
+      const d = Math.abs(cx - centerX);
+      if (d > radius) continue;
+      const strength = Math.pow(1 - d / radius, 0.45);
+      const takeI = ledge.ice[c] * Math.min(1, strength * 1.4);
+      const takePk = ledge.packed[c] * Math.min(1, strength * 1.3);
+      const takeP = ledge.powder[c] * Math.min(1, strength * 1.3);
+      ledge.ice[c] = Math.max(0, ledge.ice[c] - takeI);
+      ledge.packed[c] = Math.max(0, ledge.packed[c] - takePk);
+      ledge.powder[c] = Math.max(0, ledge.powder[c] - takeP);
+      ledge.salt[c] = Math.max(0, ledge.salt[c] - 0.75 * strength);
+      ledge.wetness[c] = 0;
+      removed += takeI + takePk + takeP;
+    }
+
+    const baseY = this.getBaseYAtX(ledge, centerX);
+    for (let k = 0; k < 36; k++) {
+      const ang = (k / 36) * Math.PI * 2;
+      const spd = 75 + Math.random() * 195;
+      this.spawnParticle(
+        centerX + (Math.random() - 0.5) * 44,
+        baseY - 8 - Math.random() * 18,
+        Math.cos(ang) * spd,
+        -Math.abs(Math.sin(ang) * spd) - 45,
+        k % 3 === 0 ? 4.2 : 8 + Math.random() * 6,
+        k % 3 === 0 ? 'warmth' : k % 2 === 0 ? 'steam' : 'fizz',
+        0.75 + Math.random() * 0.5,
+        0,
+        0.35
+      );
+    }
+    return removed;
+  }
+
+  /** Angle-of-repose relaxation, lateral wind drift, active salt melting, sleet freezing, and 92% Completion Snap! */
   stepHeightfields(
     dt: number,
     windX: number,
     freezing: boolean
-  ): { newlyCleared: number; saltMelted: number } {
+  ): { newlyCleared: number; saltMelted: number; snappedLedges: Array<{ x: number; y: number }> } {
     let newlyCleared = 0;
     let saltMelted = 0;
+    const snappedLedges: Array<{ x: number; y: number }> = [];
     const reposePowder = 1.45;
     const relaxRate = Math.min(0.45, dt * 16);
     const windShift = windX * dt * 0.011;
@@ -352,31 +393,42 @@ export class SnowWorld {
         totalSnow += powder[i] + packed[i] + ice[i];
       }
 
+      // 92% COMPLETION SNAP (Zeigarnik Closure): when remaining snow drops below 8%, vaporize final wisps in a golden wave!
       const avgDepth = totalSnow / cols;
-      if (avgDepth < 1.4 && !ledge.wasClear) {
+      const snapThreshold = Math.max(2.6, ledge.config.maxDepth * 0.08);
+      const rearmThreshold = Math.max(7.2, ledge.config.maxDepth * 0.16);
+      if (avgDepth < snapThreshold && !ledge.wasClear) {
         ledge.wasClear = true;
         ledge.clearFlash = 1;
         newlyCleared++;
-        for (let s = 0; s < 16; s++) {
-          const rx = ledge.x + Math.random() * ledge.width;
+        // Auto-vaporize stray leftover snow crumbs so the ledge gleams 100% clean!
+        for (let i = 0; i < cols; i++) {
+          powder[i] = 0;
+          packed[i] = 0;
+          ice[i] = 0;
+        }
+        const midX = ledge.x + ledge.width * 0.5;
+        snappedLedges.push({ x: midX, y: this.getBaseYAtX(ledge, midX) - 24 });
+        for (let s = 0; s < 26; s++) {
+          const rx = ledge.x + (s / 25) * ledge.width;
           this.spawnParticle(
             rx,
-            this.getBaseYAtX(ledge, rx) - 4,
-            (Math.random() - 0.5) * 45,
-            -40 - Math.random() * 60,
-            2.6 + Math.random() * 2.2,
-            'warmth',
+            this.getBaseYAtX(ledge, rx) - 5,
+            (Math.random() - 0.5) * 60,
+            -55 - Math.random() * 85,
+            2.8 + Math.random() * 2.4,
+            s % 3 === 0 ? 'spark' : 'warmth',
             0.95 + Math.random() * 0.5,
             0,
             0.15
           );
         }
-      } else if (avgDepth > 6) {
+      } else if (avgDepth > rearmThreshold) {
         ledge.wasClear = false;
       }
     }
 
-    return { newlyCleared, saltMelted };
+    return { newlyCleared, saltMelted, snappedLedges };
   }
 
   /** Step particles, landings on curved surfaces, and salt splashes (ICE ONLY) */

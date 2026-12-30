@@ -22,6 +22,8 @@ export class SoundEngine {
   private saltTickCooldown = 0;
   private shovelScrapeCooldown = 0;
   private crackleCooldown = 0;
+  private pentatonicCooldown = 0;
+  private heartbeatCooldown = 0;
 
   unlocked = false;
   muted = false;
@@ -211,6 +213,8 @@ export class SoundEngine {
     if (this.sizzleCooldown > 0) this.sizzleCooldown -= dt;
     if (this.saltTickCooldown > 0) this.saltTickCooldown -= dt;
     if (this.shovelScrapeCooldown > 0) this.shovelScrapeCooldown -= dt;
+    if (this.pentatonicCooldown > 0) this.pentatonicCooldown -= dt;
+    if (this.heartbeatCooldown > 0) this.heartbeatCooldown -= dt;
 
     if (!this.ctx || !this.unlocked || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
@@ -455,5 +459,135 @@ export class SoundEngine {
       osc.start(now);
       osc.stop(now + 0.5);
     });
+  }
+
+  /** Candy-Crush-style Major Pentatonic ascending bell notes (never dissonant, always euphoric!) */
+  playPentatonicStep(stepIndex: number): void {
+    if (this.muted || !this.ctx || !this.masterGain || this.pentatonicCooldown > 0) return;
+    this.pentatonicCooldown = 0.11;
+    const scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51, 1567.98];
+    const freq = scale[Math.max(0, Math.min(scale.length - 1, Math.floor(stepIndex)))];
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const harm = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const harmGain = this.ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    harm.type = 'triangle';
+    harm.frequency.setValueAtTime(freq * 2, now);
+
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.16, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+    harmGain.gain.setValueAtTime(0.001, now);
+    harmGain.gain.linearRampToValueAtTime(0.032, now + 0.01);
+    harmGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+    osc.connect(gain);
+    harm.connect(harmGain);
+    gain.connect(this.masterGain);
+    harmGain.connect(this.masterGain);
+
+    osc.start(now);
+    harm.start(now);
+    osc.stop(now + 0.32);
+    harm.stop(now + 0.2);
+  }
+
+  /** Rich celebratory Major-9 sparkle arpeggio for 92% Ledge Snap, Sunbreak Fever & Clutch Saves! */
+  playChordBurst(bright = false): void {
+    if (this.muted || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const base = bright ? [659.25, 783.99, 987.77, 1174.66, 1318.51] : [523.25, 659.25, 783.99, 987.77, 1174.66];
+    base.forEach((freq, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = i % 2 === 0 ? 'sine' : 'triangle';
+      const t = now + i * 0.042;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.15, t + 0.016);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.56);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.6);
+    });
+  }
+
+  /** Explosive Salt + Heater FLASH STEAM BLAST sound (punchy sub-thump + pressurized steam hiss!) */
+  playSteamBlast(): void {
+    if (this.muted || !this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+
+    // Punchy sub-thump
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(165, now);
+    osc.frequency.exponentialRampToValueAtTime(40, now + 0.22);
+    og.gain.setValueAtTime(0.36, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+    osc.connect(og);
+    og.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.27);
+
+    // High-energy steam roar
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filt = this.ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(950, now);
+      filt.frequency.exponentialRampToValueAtTime(3600, now + 0.14);
+      filt.frequency.exponentialRampToValueAtTime(1200, now + 0.45);
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.01, now);
+      ng.gain.linearRampToValueAtTime(0.42, now + 0.04);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      src.connect(filt);
+      filt.connect(ng);
+      ng.connect(this.masterGain);
+      src.start(now, Math.random() * 1.1, 0.5);
+    }
+  }
+
+  /** Subtle warm tension heartbeat when Snow Load >= 82% */
+  playHeartbeatTick(intensity = 1): void {
+    if (this.muted || !this.ctx || !this.masterGain || this.heartbeatCooldown > 0) return;
+    this.heartbeatCooldown = Math.max(0.46, 0.82 - intensity * 0.28);
+    const now = this.ctx.currentTime;
+    [0, 0.14].forEach((offset, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      const t = now + offset;
+      osc.frequency.setValueAtTime(idx === 0 ? 74 : 62, t);
+      osc.frequency.exponentialRampToValueAtTime(38, t + 0.11);
+      gain.gain.setValueAtTime(idx === 0 ? 0.18 : 0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(t);
+      osc.stop(t + 0.13);
+    });
+  }
+
+  /** Safe micro-haptic pulse for mobile devices supporting Vibration API */
+  triggerHaptic(ms = 14): void {
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(ms);
+      }
+    } catch {
+      // ignore unsupported browsers
+    }
   }
 }
