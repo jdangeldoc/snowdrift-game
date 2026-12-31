@@ -13,7 +13,10 @@ export type SpriteKey =
   | 'plow_truck'
   | 'bonus_camp_friends'
   | 'bonus_cocoa_girl'
-  | 'prop_pine';
+  | 'prop_pine'
+  | 'bg_piney_creek'
+  | 'prop_country_cabin'
+  | 'prop_realistic_pine';
 
 const SPRITE_PATHS: Record<SpriteKey, string> = {
   monster_gremlin: './sprites/monster_gremlin.png',
@@ -31,6 +34,9 @@ const SPRITE_PATHS: Record<SpriteKey, string> = {
   bonus_camp_friends: './sprites/bonus_camp_friends.png',
   bonus_cocoa_girl: './sprites/bonus_cocoa_girl.png',
   prop_pine: './sprites/prop_pine.png',
+  bg_piney_creek: './sprites/bg_piney_creek.jpg',
+  prop_country_cabin: './sprites/prop_country_cabin.png',
+  prop_realistic_pine: './sprites/prop_realistic_pine.png',
 };
 
 export class SpriteBank {

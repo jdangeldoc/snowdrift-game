@@ -360,8 +360,13 @@ export class GameEngine {
   }
 
   private positionCabinHideout(): void {
-    this.cabinHideout.x = Math.round(this.world.width * 0.875);
-    this.cabinHideout.y = Math.round(this.world.height * 0.815);
+    // Intimate country scale: larger, cozy timber cabin perched proudly on the snowy right pond knoll!
+    const cabW = Math.round(Math.min(278, Math.max(170, this.world.width * 0.22)));
+    const cabH = Math.round(cabW * 0.73);
+    this.cabinHideout.width = cabW;
+    this.cabinHideout.height = cabH;
+    this.cabinHideout.x = Math.round(this.world.width - cabW * 0.54 - 12);
+    this.cabinHideout.y = Math.round(this.world.height * 0.845);
   }
 
   unlockSnowglobe(id: string): void {

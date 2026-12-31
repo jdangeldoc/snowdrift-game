@@ -145,23 +145,23 @@ export class GameRenderer {
       this.drawFrostBow(ctx, width, height, s.frostBowTimer);
     }
 
-    // 2. Backdrop Silhouette: Countryside Pond & Pine Woods (Town 2) OR City Silhouette OR Homage Card
+    // 2. Backdrop Silhouette: Realistic Piney Creek Country (Town 2) OR City Silhouette OR Homage Card
     if (s.level.countryPond) {
-      this.drawCountrysideBackdrop(ctx, width, height, s.dawnProgress, s.level.act, s.time);
+      this.drawCountrysideBackdrop(ctx, width, height, s.dawnProgress, s.level.act, s.time, s.sprites);
     } else if (s.level.id > 1) {
       this.drawCitySilhouette(ctx, width, height, s.dawnProgress, s.level.act);
     } else {
       this.drawScreenshotHomageCards(ctx, width, height, s.time);
     }
 
-    // 2b. Small Cozy Country Cabin Hideout (Town 2 — shelter here during Extreme Conditions!)
+    // 2b. Larger Realistic Timber Country Cabin Hideout (Town 2 — shelter here during Extreme Conditions!)
     if (s.cabinHideout.active) {
-      this.drawCabinHideout(ctx, s.cabinHideout, s.time);
+      this.drawCabinHideout(ctx, s.cabinHideout, s.sprites, s.time);
     }
 
-    // 3. Ledges (with Visual Contrast Reveal + Wet-Sheen Melted Trails & Refreeze Frost Veins!)
+    // 3. Ledges (with Visual Contrast Reveal + Wet-Sheen Melted Trails + Country Timber & Icicles!)
     for (const ledge of s.world.ledges) {
-      this.drawLedge(ctx, ledge, s.world, s.time, s.freezingSnap);
+      this.drawLedge(ctx, ledge, s.world, s.time, s.freezingSnap, Boolean(s.level.countryPond));
     }
 
     // 4. Snowmen nestled behind the front snow rim
@@ -512,148 +512,124 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  /** TOWN 2: Scenic Piney Creek Countryside — snowy pine hills, split-rail fence & glistening Country Pond! */
+  /** TOWN 2: Lush Realistic Painterly Piney Creek Country — Alpine Peak, Curved Snowy Hillside, Detailed Pines (Bark & Needles) & Shimmering Pond! */
   private drawCountrysideBackdrop(
     ctx: CanvasRenderingContext2D,
     w: number,
     h: number,
     dawn: number,
     act: 1 | 2 | 3 | 4,
-    time: number
+    time: number,
+    sprites: SpriteBank
   ): void {
     ctx.save();
 
-    // Distant snowy pine hills
-    const hillGrad = ctx.createLinearGradient(0, h * 0.42, 0, h);
-    if (act === 3) {
-      hillGrad.addColorStop(0, '#4c2c52');
-      hillGrad.addColorStop(0.55, '#302440');
-      hillGrad.addColorStop(1, '#1e1b30');
-    } else if (act === 4 && dawn > 0.2) {
-      hillGrad.addColorStop(0, '#334155');
-      hillGrad.addColorStop(1, '#1e293b');
+    const bgImg = sprites.get('bg_piney_creek');
+    if (bgImg) {
+      // Seamless full-bleed cover crop keeping peak, hillside pines, pond & right cabin knoll framed at intimate country scale!
+      const scale = Math.max(w / bgImg.naturalWidth, h / bgImg.naturalHeight);
+      const dw = bgImg.naturalWidth * scale;
+      const dh = bgImg.naturalHeight * scale;
+      const dx = (w - dw) * 0.5;
+      const dy = (h - dh) * 0.48;
+      ctx.drawImage(bgImg, dx, dy, dw, dh);
+
+      // Rich Act-responsive natural atmospheric lighting tint over the painting!
+      if (act === 1) {
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, 'rgba(20, 16, 42, 0.34)');
+        g.addColorStop(0.55, 'rgba(30, 22, 48, 0.12)');
+        g.addColorStop(1, 'rgba(15, 18, 34, 0.22)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      } else if (act === 2) {
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, 'rgba(8, 30, 56, 0.4)');
+        g.addColorStop(0.55, 'rgba(14, 52, 86, 0.16)');
+        g.addColorStop(1, 'rgba(10, 28, 48, 0.26)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      } else if (act === 3) {
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, 'rgba(78, 26, 72, 0.36)');
+        g.addColorStop(0.45, 'rgba(234, 88, 12, 0.18)');
+        g.addColorStop(1, 'rgba(42, 18, 40, 0.24)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      } else {
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, dawn > 0.2 ? 'rgba(48, 36, 60, 0.24)' : 'rgba(6, 20, 40, 0.42)');
+        g.addColorStop(0.55, dawn > 0.2 ? 'rgba(245, 158, 11, 0.16)' : 'rgba(14, 48, 56, 0.16)');
+        g.addColorStop(1, 'rgba(8, 18, 34, 0.26)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+        if (dawn < 0.85) {
+          this.drawAuroraRibbons(ctx, w, h, (1 - dawn * 0.85) * 0.9, time);
+        }
+      }
     } else {
-      hillGrad.addColorStop(0, '#1e3246');
-      hillGrad.addColorStop(0.55, '#162738');
+      const hillGrad = ctx.createLinearGradient(0, h * 0.45, 0, h);
+      hillGrad.addColorStop(0, '#22384e');
       hillGrad.addColorStop(1, '#0f1c2a');
+      ctx.fillStyle = hillGrad;
+      ctx.fillRect(0, h * 0.45, w, h * 0.55);
     }
-    ctx.fillStyle = hillGrad;
-    ctx.beginPath();
-    ctx.moveTo(-20, h);
-    for (let x = -20; x <= w + 40; x += 48) {
-      const hy = h * 0.64 + Math.sin(x * 0.0045 + 0.8) * 34 + Math.cos(x * 0.009) * 16;
-      ctx.lineTo(x, hy);
-    }
-    ctx.lineTo(w + 40, h);
-    ctx.closePath();
-    ctx.fill();
 
-    // Snowy evergreen pine grove silhouettes across the countryside ridge
-    for (let x = 22; x < w - 18; x += 58) {
-      const seed = Math.sin(x * 0.13) * 0.5 + 0.5;
-      const baseY = h * 0.67 + Math.sin(x * 0.0045 + 0.8) * 24 + seed * 14;
-      const treeH = 44 + seed * 42;
-      const treeW = 16 + seed * 11;
-      ctx.fillStyle = act === 3 ? 'rgba(34, 24, 46, 0.88)' : 'rgba(15, 36, 48, 0.88)';
+    // Live gently swaying realistic snowy pine trees (furrowed bark, needles & snow clumps) framing behind the cabin!
+    const pineImg = sprites.get('prop_realistic_pine');
+    if (pineImg) {
+      const sway = Math.sin(time * 1.15) * 0.014;
+      const p1H = Math.min(340, h * 0.46);
+      const p1W = (pineImg.naturalWidth / Math.max(1, pineImg.naturalHeight)) * p1H;
+      ctx.save();
+      ctx.translate(w * 0.955, h * 0.77);
+      ctx.rotate(sway);
+      ctx.drawImage(pineImg, -p1W * 0.5, -p1H, p1W, p1H);
+      ctx.restore();
+
+      const p2H = Math.min(240, h * 0.33);
+      const p2W = (pineImg.naturalWidth / Math.max(1, pineImg.naturalHeight)) * p2H;
+      ctx.save();
+      ctx.translate(w * 0.755, h * 0.68);
+      ctx.rotate(-sway * 0.85);
+      ctx.globalAlpha = 0.92;
+      ctx.drawImage(pineImg, -p2W * 0.5, -p2H, p2W, p2H);
+      ctx.restore();
+    }
+
+    // Live animated shimmering water ripples across the realistic Country Pond!
+    const pondLeft = w * 0.14;
+    const pondRight = w * 0.72;
+    const pondTop = h * 0.69;
+    const pondBot = h * 0.94;
+    ctx.strokeStyle = act === 3 ? 'rgba(254, 215, 170, 0.28)' : 'rgba(224, 242, 254, 0.26)';
+    ctx.lineWidth = 1.5;
+    ctx.lineCap = 'round';
+    for (let r = 0; r < 11; r++) {
+      const rx = pondLeft + ((r * 0.092 + 0.04) % 0.92) * (pondRight - pondLeft) + Math.sin(time * 1.4 + r * 1.7) * 10;
+      const ry = pondTop + ((r * 0.19 + 0.08) % 0.85) * (pondBot - pondTop);
+      const rLen = 14 + (r % 3) * 10 + Math.sin(time * 2.1 + r) * 5;
       ctx.beginPath();
-      ctx.moveTo(x, baseY - treeH);
-      ctx.lineTo(x - treeW, baseY);
-      ctx.lineTo(x + treeW, baseY);
-      ctx.closePath();
-      ctx.fill();
-      // Snowy pine tips
-      ctx.fillStyle = 'rgba(226, 240, 255, 0.34)';
-      ctx.beginPath();
-      ctx.moveTo(x, baseY - treeH);
-      ctx.lineTo(x - treeW * 0.52, baseY - treeH * 0.52);
-      ctx.lineTo(x + treeW * 0.52, baseY - treeH * 0.52);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Soft snowy countryside ground meadow
-    const meadow = ctx.createLinearGradient(0, h * 0.72, 0, h);
-    meadow.addColorStop(0, '#cbd5e1');
-    meadow.addColorStop(0.35, '#94a3b8');
-    meadow.addColorStop(1, '#475569');
-    ctx.fillStyle = meadow;
-    ctx.globalAlpha = 0.24;
-    ctx.fillRect(0, h * 0.72, w, h * 0.28);
-    ctx.globalAlpha = 1;
-
-    // Rustic wooden split-rail country fence along the left meadow
-    ctx.strokeStyle = 'rgba(120, 74, 42, 0.55)';
-    ctx.lineWidth = 3;
-    const fenceY = h * 0.74;
-    ctx.beginPath();
-    ctx.moveTo(12, fenceY);
-    ctx.lineTo(w * 0.38, fenceY + 4);
-    ctx.moveTo(12, fenceY + 12);
-    ctx.lineTo(w * 0.38, fenceY + 16);
-    for (let fx = 24; fx <= w * 0.38; fx += 44) {
-      ctx.moveTo(fx, fenceY - 6);
-      ctx.lineTo(fx, fenceY + 24);
-    }
-    ctx.stroke();
-
-    // SHIMMERING COUNTRY POND (scenic icy pond with snowy bank, cattails & moonlight shimmer!)
-    const pondX = w * 0.45;
-    const pondY = h * 0.885;
-    const pondRx = Math.min(w * 0.34, 340);
-    const pondRy = Math.min(h * 0.11, 72);
-
-    // Snowy shoreline rim
-    ctx.fillStyle = 'rgba(226, 238, 250, 0.45)';
-    ctx.beginPath();
-    ctx.ellipse(pondX, pondY, pondRx + 14, pondRy + 9, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Frozen/crystalline deep teal-blue country pond water
-    const pondGrad = ctx.createRadialGradient(pondX - pondRx * 0.18, pondY - pondRy * 0.25, 10, pondX, pondY, pondRx);
-    pondGrad.addColorStop(0, 'rgba(125, 211, 252, 0.72)');
-    pondGrad.addColorStop(0.55, 'rgba(14, 116, 144, 0.72)');
-    pondGrad.addColorStop(1, 'rgba(15, 42, 68, 0.85)');
-    ctx.fillStyle = pondGrad;
-    ctx.beginPath();
-    ctx.ellipse(pondX, pondY, pondRx, pondRy, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Soft shimmering water/ice reflection ripples across the pond
-    ctx.strokeStyle = 'rgba(224, 242, 254, 0.42)';
-    ctx.lineWidth = 1.6;
-    for (let r = 0; r < 6; r++) {
-      const rx = pondX - pondRx * 0.55 + r * (pondRx * 0.22) + Math.sin(time * 1.6 + r) * 8;
-      const ry = pondY - pondRy * 0.32 + (r % 3) * (pondRy * 0.28);
-      ctx.beginPath();
-      ctx.moveTo(rx - 22, ry);
-      ctx.lineTo(rx + 22, ry);
+      ctx.moveTo(rx - rLen, ry);
+      ctx.lineTo(rx + rLen, ry);
       ctx.stroke();
     }
 
-    // Cattails & snowy pond reeds along the pond edge
-    const reedSpots = [pondX - pondRx + 12, pondX - pondRx + 26, pondX + pondRx - 22, pondX + pondRx - 10];
-    for (let i = 0; i < reedSpots.length; i++) {
-      const rx = reedSpots[i];
-      const sway = Math.sin(time * 2.2 + i * 1.4) * 3;
-      ctx.strokeStyle = 'rgba(101, 163, 13, 0.65)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(rx, pondY + 4);
-      ctx.quadraticCurveTo(rx + sway * 0.5, pondY - 18, rx + sway, pondY - 34);
-      ctx.stroke();
-      ctx.fillStyle = '#78350f';
-      ctx.beginPath();
-      ctx.ellipse(rx + sway, pondY - 29, 3, 7, 0.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // Gentle valley mist drifting softly across the base of the alpine peak
+    const mistGrad = ctx.createRadialGradient(w * 0.62, h * 0.48, 12, w * 0.62, h * 0.48, w * 0.34);
+    mistGrad.addColorStop(0, `rgba(241, 245, 249, ${(0.12 + 0.04 * Math.sin(time * 0.7)).toFixed(3)})`);
+    mistGrad.addColorStop(1, 'rgba(241, 245, 249, 0)');
+    ctx.fillStyle = mistGrad;
+    ctx.fillRect(w * 0.2, h * 0.25, w * 0.75, h * 0.38);
 
     ctx.restore();
   }
 
-  /** TOWN 2: Small Cozy Country Cabin you can HIDE INSIDE during Extreme Conditions! */
+  /** TOWN 2: Larger Realistic Timber Country Log Cabin you can HIDE INSIDE during Extreme Conditions! */
   private drawCabinHideout(
     ctx: CanvasRenderingContext2D,
     cb: CabinHideoutState,
+    sprites: SpriteBank,
     time: number
   ): void {
     const x = cb.x;
@@ -661,122 +637,104 @@ export class GameRenderer {
     const w = cb.width;
     const h = cb.height;
     const urgent = cb.squallPhase === 'warning' || cb.squallPhase === 'active';
-    const pulse = 0.72 + 0.28 * Math.sin(time * (urgent ? 10 : 3.2));
+    const pulse = 0.74 + 0.26 * Math.sin(time * (urgent ? 10 : 3.2));
+    const cabinImg = sprites.get('prop_country_cabin');
 
     ctx.save();
     ctx.translate(x, y);
 
-    // Warm protective hearth glow radiating from cabin (stronger when player shelters inside or during Extreme Storm!)
-    const auraR = cb.playerInside ? 128 : urgent ? 114 : 84;
-    const aura = ctx.createRadialGradient(0, -h * 0.42, 12, 0, -h * 0.42, auraR);
+    // Soft natural ground shadow anchoring the cabin cleanly into the snowy pondside knoll
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(0, 4, w * 0.5, 16, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Warm golden hearth light spilling out across the snowbank around the cabin!
+    const auraR = cb.playerInside ? w * 0.92 : urgent ? w * 0.8 : w * 0.66;
+    const aura = ctx.createRadialGradient(-w * 0.08, -h * 0.38, 14, -w * 0.08, -h * 0.38, auraR);
     aura.addColorStop(
       0,
       cb.playerInside
-        ? `rgba(253, 224, 71, ${(0.55 * pulse).toFixed(3)})`
+        ? `rgba(253, 224, 71, ${(0.56 * pulse).toFixed(3)})`
         : urgent
-          ? `rgba(251, 191, 36, ${(0.46 * pulse).toFixed(3)})`
-          : 'rgba(251, 191, 36, 0.2)'
+          ? `rgba(251, 191, 36, ${(0.44 * pulse).toFixed(3)})`
+          : 'rgba(251, 191, 36, 0.24)'
     );
     aura.addColorStop(1, 'rgba(251, 191, 36, 0)');
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(0, -h * 0.42, auraR, 0, Math.PI * 2);
+    ctx.arc(-w * 0.08, -h * 0.38, auraR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Stone chimney + gentle cozy curling smoke puffs
-    ctx.fillStyle = '#64748b';
-    ctx.fillRect(w * 0.2, -h - 14, 16, 36);
-    ctx.fillStyle = '#cbd5e1';
-    ctx.fillRect(w * 0.2 - 2, -h - 16, 20, 5);
-    for (let s = 0; s < 4; s++) {
-      const st = ((time * 0.6 + s * 0.25) % 1);
-      const sx = w * 0.2 + 8 + Math.sin(time * 2 + s * 2) * (6 + st * 10);
-      const sy = -h - 20 - st * 44;
-      ctx.fillStyle = `rgba(241, 245, 249, ${((1 - st) * 0.45).toFixed(3)})`;
+    // Realistic curling woodsmoke rising straight from the river-stone chimney!
+    const chimX = w * 0.11;
+    const chimY = -h * 0.92;
+    for (let s = 0; s < 6; s++) {
+      const st = (time * 0.45 + s / 6) % 1;
+      const sx = chimX + Math.sin(time * 1.9 + s * 1.6) * (7 + st * 18) + st * 14;
+      const sy = chimY - st * 68;
+      ctx.fillStyle = `rgba(241, 245, 249, ${((1 - st) * 0.44).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(sx, sy, 4.5 + st * 8, 0, Math.PI * 2);
+      ctx.arc(sx, sy, 5.5 + st * 14, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Timber log walls
-    const wallW = w * 0.84;
-    const wallH = h * 0.62;
-    ctx.fillStyle = '#78350f';
-    this.roundRect(ctx, -wallW * 0.5, -wallH, wallW, wallH + 6, 4);
-    ctx.fill();
-    // Horizontal cabin log ridges
-    ctx.strokeStyle = 'rgba(69, 26, 3, 0.65)';
-    ctx.lineWidth = 2;
-    for (let ly = -wallH + 9; ly < 0; ly += 10) {
+    if (cabinImg) {
+      const drawW = w;
+      const drawH = (cabinImg.naturalHeight / Math.max(1, cabinImg.naturalWidth)) * drawW;
+      ctx.drawImage(cabinImg, -drawW * 0.5, -drawH + 16, drawW, drawH);
+
+      // Flickering warm amber hearth shimmer over the two glowing frosted windows!
+      const flick = 0.72 + 0.28 * Math.sin(time * 7.5);
+      const win1 = ctx.createRadialGradient(-drawW * 0.04, -drawH * 0.33, 2, -drawW * 0.04, -drawH * 0.33, drawW * 0.16);
+      win1.addColorStop(0, `rgba(254, 240, 138, ${(0.36 * flick).toFixed(3)})`);
+      win1.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = win1;
       ctx.beginPath();
-      ctx.moveTo(-wallW * 0.5, ly);
-      ctx.lineTo(wallW * 0.5, ly);
-      ctx.stroke();
+      ctx.arc(-drawW * 0.04, -drawH * 0.33, drawW * 0.16, 0, Math.PI * 2);
+      ctx.fill();
+
+      const win2 = ctx.createRadialGradient(drawW * 0.25, -drawH * 0.32, 2, drawW * 0.25, -drawH * 0.32, drawW * 0.14);
+      win2.addColorStop(0, `rgba(254, 240, 138, ${(0.34 * flick).toFixed(3)})`);
+      win2.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = win2;
+      ctx.beginPath();
+      ctx.arc(drawW * 0.25, -drawH * 0.32, drawW * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Interactive glowing open doorway light pouring out when player shelters inside (or during Extreme Squall beacon!)
+      if (cb.doorOpen > 0.04 || urgent) {
+        const doorGlowStrength = Math.max(cb.doorOpen, urgent ? 0.45 * pulse : 0);
+        const doorX = -drawW * 0.245;
+        const doorY = -drawH * 0.31;
+        const dg = ctx.createRadialGradient(doorX, doorY, 4, doorX, doorY + 10, drawW * 0.22);
+        dg.addColorStop(0, `rgba(254, 249, 195, ${(0.88 * doorGlowStrength).toFixed(3)})`);
+        dg.addColorStop(0.55, `rgba(251, 191, 36, ${(0.45 * doorGlowStrength).toFixed(3)})`);
+        dg.addColorStop(1, 'rgba(249, 115, 22, 0)');
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.arc(doorX, doorY + 6, drawW * 0.22, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = '#78350f';
+      this.roundRect(ctx, -w * 0.4, -h * 0.6, w * 0.8, h * 0.6, 6);
+      ctx.fill();
     }
 
-    // Steep snowy pitched cabin roof
-    ctx.fillStyle = '#451a03';
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.58, -wallH + 4);
-    ctx.lineTo(0, -h - 4);
-    ctx.lineTo(w * 0.58, -wallH + 4);
-    ctx.closePath();
-    ctx.fill();
-    // Thick white snow blanket draped across cabin roof
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.58, -wallH + 2);
-    ctx.lineTo(0, -h - 6);
-    ctx.lineTo(w * 0.58, -wallH + 2);
-    ctx.lineTo(w * 0.52, -wallH + 10);
-    ctx.lineTo(0, -h + 8);
-    ctx.lineTo(-w * 0.52, -wallH + 10);
-    ctx.closePath();
-    ctx.fill();
-
-    // Glowing cozy mullioned cabin window (left of door)
-    ctx.fillStyle = cb.playerInside ? '#fef08a' : '#fbbf24';
-    this.roundRect(ctx, -wallW * 0.38, -wallH * 0.68, 22, 22, 3);
-    ctx.fill();
-    ctx.strokeStyle = '#451a03';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-wallW * 0.38 + 11, -wallH * 0.68);
-    ctx.lineTo(-wallW * 0.38 + 11, -wallH * 0.68 + 22);
-    ctx.moveTo(-wallW * 0.38, -wallH * 0.68 + 11);
-    ctx.lineTo(-wallW * 0.38 + 22, -wallH * 0.68 + 11);
-    ctx.stroke();
-
-    // Inviting Cabin Doorway (swings open revealing glowing fireplace warmth when you shelter inside!)
-    const doorX = 6;
-    const doorW = 28;
-    const doorH = 42;
-    // Warm sunlit interior hearth behind the door
-    ctx.fillStyle = cb.playerInside ? '#fde047' : '#f59e0b';
-    this.roundRect(ctx, doorX, -doorH + 4, doorW, doorH, 4);
-    ctx.fill();
-    // Wooden door panel (shrinks in width as it swings open!)
-    const closedFrac = Math.max(0.18, 1 - cb.doorOpen * 0.82);
-    ctx.fillStyle = '#5c240a';
-    this.roundRect(ctx, doorX, -doorH + 4, doorW * closedFrac, doorH, 3);
-    ctx.fill();
-    ctx.strokeStyle = '#fde68a';
-    ctx.lineWidth = 1.4;
-    ctx.stroke();
-
-    // Protective glowing shield dome around cabin while player hides inside!
+    // Protective golden hearth shield dome around the Country Cabin while safely sheltering inside!
     if (cb.playerInside) {
-      ctx.strokeStyle = `rgba(253, 224, 71, ${(0.82 * pulse).toFixed(3)})`;
-      ctx.lineWidth = 3;
-      ctx.setLineDash([7, 5]);
+      ctx.strokeStyle = `rgba(253, 224, 71, ${(0.85 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([8, 6]);
       ctx.beginPath();
-      ctx.arc(0, -h * 0.45, w * 0.66, 0, Math.PI * 2);
+      ctx.ellipse(0, -h * 0.44, w * 0.58, h * 0.64, 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
     }
 
-    // Crisp status badge above the Small Country Cabin
+    // Crisp status badge floating cleanly above the cabin roofline
+    const labelY = -h - 14;
     const labelText = cb.playerInside
       ? '🔥 SAFE INSIDE CABIN!'
       : urgent
@@ -785,18 +743,18 @@ export class GameRenderer {
     ctx.fillStyle = cb.playerInside
       ? 'rgba(20, 83, 45, 0.94)'
       : urgent
-        ? 'rgba(180, 83, 9, 0.95)'
-        : 'rgba(15, 23, 42, 0.85)';
-    this.roundRect(ctx, -84, -h - 38, 168, 22, 11);
+        ? 'rgba(180, 83, 9, 0.96)'
+        : 'rgba(15, 23, 42, 0.86)';
+    this.roundRect(ctx, -88, labelY - 11, 176, 22, 11);
     ctx.fill();
-    ctx.strokeStyle = cb.playerInside ? '#86efac' : urgent ? '#fef08a' : 'rgba(251, 191, 36, 0.55)';
+    ctx.strokeStyle = cb.playerInside ? '#86efac' : urgent ? '#fef08a' : 'rgba(251, 191, 36, 0.6)';
     ctx.lineWidth = urgent ? 1.8 : 1.2;
     ctx.stroke();
     ctx.fillStyle = cb.playerInside ? '#dcfce7' : '#fef3c7';
     ctx.font = '700 10px JetBrains Mono, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(labelText, 0, -h - 27);
+    ctx.fillText(labelText, 0, labelY);
 
     ctx.restore();
   }
@@ -866,7 +824,8 @@ export class GameRenderer {
     ledge: LedgeState,
     world: SnowWorld,
     time: number,
-    freezingSnap: boolean
+    freezingSnap: boolean,
+    isCountry = false
   ): void {
     const { x, y, width, config, cols, colWidth, baseY } = ledge;
     const h = config.height;
@@ -933,6 +892,26 @@ export class GameRenderer {
           ctx.lineTo(x3, baseY[i + 6] + h);
         }
         ctx.stroke();
+      } else if (isCountry) {
+        // Warm rustic hand-hewn cedar timber planks for Piney Creek Country!
+        const woodGrad = ctx.createLinearGradient(0, y - 40, 0, y + h + 40);
+        woodGrad.addColorStop(0, '#7c4a26');
+        woodGrad.addColorStop(0.5, '#5c3418');
+        woodGrad.addColorStop(1, '#3b1f0d');
+        ctx.fillStyle = woodGrad;
+        ctx.fill();
+        ctx.save();
+        ctx.clip();
+        ctx.strokeStyle = 'rgba(28, 14, 6, 0.42)';
+        ctx.lineWidth = 1.4;
+        for (let i = 0; i < cols; i += 8) {
+          const cx = x + (i + 0.5) * colWidth;
+          ctx.beginPath();
+          ctx.moveTo(cx, baseY[i] - 2);
+          ctx.lineTo(cx, baseY[i] + h + 2);
+          ctx.stroke();
+        }
+        ctx.restore();
       } else {
         ctx.fillStyle = '#313544';
         ctx.fill();
@@ -1003,10 +982,10 @@ export class GameRenderer {
       }
       ctx.stroke();
     } else {
-      ctx.fillStyle = config.style === 'roof' ? '#313544' : '#2a2e3b';
+      ctx.fillStyle = isCountry ? '#6b3e1f' : config.style === 'roof' ? '#313544' : '#2a2e3b';
       this.roundRect(ctx, x, y, width, h, 8);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.strokeStyle = isCountry ? 'rgba(253, 224, 71, 0.2)' : 'rgba(255, 255, 255, 0.12)';
       ctx.lineWidth = 1;
       ctx.stroke();
     }
@@ -1094,6 +1073,24 @@ export class GameRenderer {
       }
     }
 
+    // Rustic hanging translucent icicles underneath country timber eaves & curved bridges!
+    if (isCountry) {
+      ctx.save();
+      for (let i = 3; i < cols - 3; i += 7) {
+        const icLen = 6 + ((i * 19) % 12);
+        const ix = x + (i + 0.5) * colWidth;
+        const iy = baseY[i] + h - 1;
+        ctx.fillStyle = 'rgba(210, 238, 255, 0.72)';
+        ctx.beginPath();
+        ctx.moveTo(ix - 2.4, iy);
+        ctx.lineTo(ix + 2.4, iy);
+        ctx.lineTo(ix, iy + icLen);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
     ctx.restore();
   }
 
@@ -1170,6 +1167,44 @@ export class GameRenderer {
       }
       ctx.fillStyle = snowGrad;
       ctx.fill();
+
+      // Natural sculpted snow character: soft curved wind-carved sastrugi shadows & sunlit ridge!
+      ctx.save();
+      ctx.clip();
+      ctx.strokeStyle = act === 3 ? 'rgba(180, 140, 165, 0.28)' : 'rgba(130, 162, 198, 0.32)';
+      ctx.lineWidth = 2.2;
+      for (const ribOff of [9, 20, 34]) {
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < cols; i++) {
+          const d = powder[i] + packed[i] + ice[i];
+          if (d < ribOff + 3) {
+            started = false;
+            continue;
+          }
+          const cx = x + (i + 0.5) * colWidth;
+          const ry = world.getSnowTopY(ledge, i) + ribOff + Math.sin(i * 0.35 + ribOff) * 2.2;
+          if (!started) {
+            ctx.moveTo(cx, ry);
+            started = true;
+          } else {
+            ctx.lineTo(cx, ry);
+          }
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      ctx.beginPath();
+      for (let i = 0; i < cols; i++) {
+        const cx = x + (i + 0.5) * colWidth;
+        const ty = world.getSnowTopY(ledge, i) + 0.8;
+        if (i === 0) ctx.moveTo(cx, ty);
+        else ctx.lineTo(cx, ty);
+      }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
 
       // Diamond-Dust Specular Sparkles glinting across settled snowdrifts!
       for (let i = 2; i < cols - 2; i += 7) {
