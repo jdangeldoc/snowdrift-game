@@ -1,4 +1,4 @@
-export type ToolId = 'rake' | 'shovel' | 'salt' | 'blower' | 'rcplow' | 'thermal';
+export type ToolId = 'rake' | 'shovel' | 'salt' | 'pick' | 'blower' | 'rcplow' | 'thermal';
 
 export interface ToolDef {
   id: ToolId;
@@ -89,7 +89,51 @@ export interface SnowmanState {
   happyTimer: number;
   buriedRatio: number;
   scarfWave: number;
+  hasShades: boolean;
+  throwCooldown: number;
 }
+
+export interface AvalancheBall {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  spin: number;
+  groundedLedge: number; // -1 while arcing through air
+  life: number;
+}
+
+export type TreasureKind = 'pinecone' | 'thermos' | 'handwarmer' | 'relic';
+
+export interface BuriedTreasure {
+  id: number;
+  ledgeIndex: number;
+  x: number;
+  y: number;
+  kind: TreasureKind;
+  pulsePhase: number;
+  collected: boolean;
+}
+
+export interface CocoaFlare {
+  id: number;
+  ledgeIndex: number;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+export type VillageUpgradeId =
+  | 'bakery_hearth'
+  | 'gilded_broom'
+  | 'glacier_pick'
+  | 'twin_blower'
+  | 'copper_heater'
+  | 'festive_square';
 
 export interface RcPlowState {
   id: number;
@@ -327,6 +371,9 @@ export interface HudSnapshot {
   plowTruckVisible: boolean;
   plowTruckCooldown: number;
   plowTruckMaxCooldown: number;
+  cocoaFlares: number;
+  bankWarmth: number;
+  canBuyUpgrade: boolean;
   audioUnlocked: boolean;
   audioMuted: boolean;
   musicMuted: boolean;

@@ -6,8 +6,10 @@ import type {
   PointerState,
   ShiftSummary,
   ToolId,
+  VillageUpgradeId,
 } from './types';
 import { LEVELS } from './levels';
+import { VILLAGE_UPGRADES } from './village';
 import { SnowWorld } from './snow';
 import { WeatherSystem } from './weather';
 import { EntityManager } from './entities';
@@ -25,6 +27,9 @@ export interface ProgressData {
   bestScores: Record<number, number>;
   bestStars: Record<number, number>;
   secretsFound: number[];
+  bankWarmth: number;
+  upgrades: VillageUpgradeId[];
+  snowglobes: string[];
 }
 
 const STORAGE_KEY = 'snowdrift_progress_v1';
@@ -106,11 +111,18 @@ export class GameEngine {
   private wasInDanger = false;
   private clutchCooldown = 0;
 
-  // Phase 2: 3-Star Mastery & Hidden Secret Run Telemetry
+  // Phase 2 & 3: Mastery Telemetry, Tool Alchemy & Village State
   private peakLoadPct = 0;
   private damageTaken = 0;
   private combosTriggered = 0;
   private secretFoundThisRun = false;
+  private pickShatterCooldown = 0;
+  private avalancheCooldown = 0;
+  private cocoaFlares = 0;
+  private nextFlareScoreMilestone = 2500;
+  private frostBowTimer = 0;
+  private frostBowEarnedThisRun = false;
+  private runBankedWarmth = 0;
 
   private elapsed = 0;
   private lastHudPush = 0;
@@ -125,7 +137,15 @@ export class GameEngine {
     space: false,
   };
 
-  progress: ProgressData = { completedLevels: [], bestScores: {}, bestStars: {}, secretsFound: [] };
+  progress: ProgressData = {
+    completedLevels: [],
+    bestScores: {},
+    bestStars: {},
+    secretsFound: [],
+    bankWarmth: 0,
+    upgrades: [],
+    snowglobes: [],
+  };
 
   pointer: PointerState = {
     x: 0,
@@ -160,6 +180,58 @@ export class GameEngine {
 
   getTimeRemaining(): number {
     return this.timeRemaining;
+  }
+
+  hasUpgrade(id: VillageUpgradeId): boolean {
+    return this.progress.upgrades.includes(id);
+  }
+
+  buyUpgrade(id: VillageUpgradeId, cost: number): boolean {
+    if (this.hasUpgrade(id)) return false;
+    if (this.progress.bankWarmth < cost) return false;
+    this.progress.bankWarmth -= cost;
+    this.progress.upgrades.push(id);
+    this.saveProgress();
+    this.audio.playChordBurst(true);
+    this.pushHud();
+    return true;
+  }
+
+  unlockSnowglobe(id: string): void {
+    if (this.progress.snowglobes.includes(id)) return;
+    this.progress.snowglobes.push(id);
+    this.saveProgress();
+  }
+
+  private getThermalMaxFuel(): number {
+    return this.hasUpgrade('copper_heater') ? 9 : THERMAL_ON_DURATION;
+  }
+
+  private bankNewScore(): void {
+    const delta = Math.max(0, Math.floor(this.score) - this.runBankedWarmth);
+    if (delta > 0) {
+      this.runBankedWarmth += delta;
+      this.progress.bankWarmth += delta;
+      this.saveProgress();
+    }
+  }
+
+  deployCocoaFlare(): void {
+    if (this.activeBonus || this.paused) return;
+    if (this.cocoaFlares <= 0) {
+      this.callbacks.onToast('☕ Earn 2,500 Warmth or uncover a Buried Thermos to get a Hot Cocoa Flare!');
+      return;
+    }
+    const pos = this.entities.deployCocoaFlare(this.world);
+    if (pos) {
+      this.cocoaFlares--;
+      this.audio.playChordBurst(false);
+      this.audio.triggerHaptic(15);
+      this.addBlastRing(pos.x, pos.y - 12, 145, '#fbbf24');
+      this.addPopup(pos.x, pos.y - 34, '☕ COCOA FLARE!', '#fde68a', 1.25);
+      this.callbacks.onToast('☕ Hot Cocoa Flare deployed! Melting snow & supercharging Helpers for 6.5s!');
+      this.pushHud();
+    }
   }
 
   private addPopup(x: number, y: number, text: string, color: string, scale = 1): void {
@@ -303,7 +375,7 @@ export class GameEngine {
     this.damageFlash = 0;
     this.timeRemaining = level.durationSec;
     this.plowCooldown = 0;
-    this.thermalFuel = THERMAL_ON_DURATION;
+    this.thermalFuel = this.getThermalMaxFuel();
     this.thermalCooldown = 0;
     this.saltSupply = SALT_SHAKER_CYCLE;
     this.saltReloadTimer = 0;
@@ -318,6 +390,13 @@ export class GameEngine {
     this.feverCharge = 0;
     this.feverTimer = 0;
     this.steamBlastCooldown = 0;
+    this.pickShatterCooldown = 0;
+    this.avalancheCooldown = 0;
+    this.cocoaFlares = (level.id >= 3 || this.zenMode ? 1 : 0) + (this.hasUpgrade('festive_square') ? 1 : 0);
+    this.nextFlareScoreMilestone = 2500;
+    this.frostBowTimer = 0;
+    this.frostBowEarnedThisRun = false;
+    this.runBankedWarmth = 0;
     this.streakAccumulator = 0;
     this.pentatonicStep = 0;
     this.dangerLevel = 0;
@@ -483,6 +562,9 @@ export class GameEngine {
     }
 
     if (this.steamBlastCooldown > 0) this.steamBlastCooldown = Math.max(0, this.steamBlastCooldown - dt);
+    if (this.pickShatterCooldown > 0) this.pickShatterCooldown = Math.max(0, this.pickShatterCooldown - dt);
+    if (this.avalancheCooldown > 0) this.avalancheCooldown = Math.max(0, this.avalancheCooldown - dt);
+    if (this.frostBowTimer > 0) this.frostBowTimer = Math.max(0, this.frostBowTimer - dt);
     if (this.clutchCooldown > 0) this.clutchCooldown = Math.max(0, this.clutchCooldown - dt);
 
     // Sunbreak Fever Mode timer (7s of golden wide-tool 2x bliss!)
@@ -513,13 +595,13 @@ export class GameEngine {
       this.plowCooldown = Math.max(0, this.plowCooldown - dt);
     }
 
-    // Heater 5-second OFF cooldown -> refills to 7s ON
+    // Heater 5-second OFF cooldown -> refills to 7s (or 9s with Copper Hearth upgrade!)
     if (this.thermalCooldown > 0) {
       this.thermalCooldown = Math.max(0, this.thermalCooldown - dt);
       if (this.thermalCooldown === 0) {
-        this.thermalFuel = THERMAL_ON_DURATION;
+        this.thermalFuel = this.getThermalMaxFuel();
         this.audio.playChime(1.05);
-        this.callbacks.onToast('🔥 Heater ready — 7s of high-power fire!');
+        this.callbacks.onToast(`🔥 Heater ready — ${this.getThermalMaxFuel()}s of high-power fire!`);
       }
     }
 
@@ -542,7 +624,7 @@ export class GameEngine {
     const weatherPace = this.broomFinishActive ? 0.25 : feverActive ? latePace * 0.55 : latePace;
     this.weather.update(dt * weatherPace, level, this.world, this.zenMode);
 
-    // Apply player tool (with Heater 7s/5s, Salt 10s/reload, Sunbreak Fever +35% width, & Salt+Heater Steam Blast!)
+    // Apply player tool (with Heater, Salt, Cryo Pick Shatter, Sunbreak Fever & Village Craftsmanship Upgrades!)
     const toolRes = applyTool(
       this.activeTool,
       this.pointer,
@@ -554,17 +636,58 @@ export class GameEngine {
         saltReady: feverActive || (this.saltReloadTimer <= 0 && this.saltSupply > 0),
         feverActive,
         steamBlastReady: this.steamBlastCooldown <= 0,
+        pickShatterReady: this.pickShatterCooldown <= 0,
+        upgrades: {
+          gildedBroom: this.hasUpgrade('gilded_broom'),
+          glacierPick: this.hasUpgrade('glacier_pick'),
+          twinBlower: this.hasUpgrade('twin_blower'),
+        },
       }
     );
 
-    // TOOL ALCHEMY: Salt + Heater Flame = FLASH STEAM BLAST!
+    const hearthMult = this.hasUpgrade('bakery_hearth') ? 1.15 : 1.0;
+
+    // CRYO ICE PICK: Precision Glacier-Slab Shatter!
+    if (toolRes.cryoShatterPos) {
+      const sp = toolRes.cryoShatterPos;
+      this.pickShatterCooldown = 0.42;
+      this.hitStopTimer = 0.04;
+      this.shakeMag = Math.max(this.shakeMag, 7.5);
+      this.combosTriggered++;
+      const pts = Math.round(450 * this.combo * (feverActive ? 2 : 1) * hearthMult);
+      this.score += pts;
+      if (!feverActive) this.feverCharge = Math.min(100, this.feverCharge + 14);
+      this.audio.playIceShatter();
+      this.audio.playPentatonicStep(Math.min(8, this.pentatonicStep + 2));
+      this.audio.triggerHaptic(18);
+      this.addBlastRing(sp.x, sp.y, this.hasUpgrade('glacier_pick') ? 215 : 155, '#38bdf8');
+      this.addPopup(sp.x, sp.y - 22, `⛏️ CRYO SHATTER! +${pts}`, '#bae6fd', 1.28);
+    }
+
+    // TOOL ALCHEMY #2: Blower + Elevated Roof = CONTROLLED ROOF AVALANCHE!
+    if (toolRes.avalancheLaunch && this.avalancheCooldown <= 0) {
+      const av = toolRes.avalancheLaunch;
+      this.avalancheCooldown = 1.6;
+      this.combosTriggered++;
+      this.entities.launchAvalanche(av.x, av.y, av.dir);
+      this.unlockSnowglobe('avalanche_master');
+      this.audio.playWhoosh();
+      this.audio.playChordBurst(false);
+      this.audio.triggerHaptic(16);
+      this.addBlastRing(av.x, av.y, 130, '#e0f2fe');
+      this.addPopup(av.x, av.y - 24, '🏔️ ROOF AVALANCHE!', '#e0f2fe', 1.3);
+      this.callbacks.onToast('🏔️ TOOL ALCHEMY: Controlled Roof Avalanche rolling down onto lower ledges!');
+    }
+
+    // TOOL ALCHEMY #1: Salt + Heater Flame = FLASH STEAM BLAST!
     if (toolRes.steamBlastPos) {
       const bp = toolRes.steamBlastPos;
       this.steamBlastCooldown = 0.85;
       this.hitStopTimer = 0.044;
       this.shakeMag = Math.max(this.shakeMag, 10.5);
       this.combosTriggered++;
-      const pts = Math.round(600 * this.combo * (feverActive ? 2 : 1));
+      this.unlockSnowglobe('steam_alchemist');
+      const pts = Math.round(600 * this.combo * (feverActive ? 2 : 1) * hearthMult);
       this.score += pts;
       if (!feverActive) this.feverCharge = Math.min(100, this.feverCharge + 18);
       this.audio.playSteamBlast();
@@ -622,11 +745,63 @@ export class GameEngine {
     }
 
     if (entRes.snowmanSecretPos) {
-      this.awardLevelSecret(entRes.snowmanSecretPos.x, entRes.snowmanSecretPos.y, 'Joyful Cheerful Snowman');
+      this.unlockSnowglobe('cool_snowman');
+      this.awardLevelSecret(entRes.snowmanSecretPos.x, entRes.snowmanSecretPos.y, 'Cool Aviator Shades Snowman');
+    }
+
+    if (entRes.snowmanAssistPos) {
+      this.audio.playPentatonicStep(6);
+      this.addPopup(entRes.snowmanAssistPos.x, entRes.snowmanAssistPos.y, '🕶️ SNOWMAN ASSIST!', '#fde68a', 1.15);
+    }
+
+    if (entRes.avalancheKills.length > 0) {
+      this.hitStopTimer = 0.04;
+      this.audio.playChordBurst(true);
+      this.audio.triggerHaptic(20);
+      for (const ak of entRes.avalancheKills) {
+        const pts = Math.round(500 * this.combo * (feverActive ? 2 : 1) * hearthMult);
+        this.score += pts;
+        this.addPopup(ak.x, ak.y - 18, `🎳 AVALANCHE KO! +${pts}`, '#fef08a', 1.28);
+      }
+    }
+
+    // Variable-Ratio Buried Treasures uncovered inside snowdrifts!
+    for (const tr of entRes.treasuresCollected) {
+      this.audio.playChordBurst(true);
+      this.audio.triggerHaptic(18);
+      this.addBlastRing(tr.x, tr.y, 130, '#fde047');
+      if (tr.kind === 'pinecone') {
+        const pts = Math.round(750 * hearthMult);
+        this.score += pts;
+        if (!feverActive) this.feverCharge = Math.min(100, this.feverCharge + 18);
+        this.addPopup(tr.x, tr.y, `🌰 GOLDEN PINECONE! +${pts}`, '#fef08a', 1.28);
+        this.callbacks.onToast('🌰 Uncovered a buried Golden Pinecone (+750 Warmth & +18% Fever)!');
+      } else if (tr.kind === 'thermos') {
+        this.thermalCooldown = 0;
+        this.thermalFuel = this.getThermalMaxFuel();
+        this.saltReloadTimer = 0;
+        this.saltSupply = SALT_SHAKER_CYCLE;
+        this.cocoaFlares = Math.min(3, this.cocoaFlares + 1);
+        this.addPopup(tr.x, tr.y, '☕ STEAMING THERMOS! +1 FLARE', '#fdba74', 1.28);
+        this.callbacks.onToast('☕ Buried Thermos found! Heater & Salt refilled + 1 Hot Cocoa Flare!');
+      } else if (tr.kind === 'handwarmer') {
+        this.monsterSlowTimer = Math.max(this.monsterSlowTimer, 6.0);
+        this.addPopup(tr.x, tr.y, '🧤 HAND-WARMER! SLOW-MO 6s', '#7dd3fc', 1.25);
+        this.callbacks.onToast('🧤 Pocket Hand-Warmer uncovered! Monsters slowed for 6s!');
+      } else {
+        const pts = Math.round(1200 * hearthMult);
+        this.score += pts;
+        this.progress.bankWarmth += 250;
+        this.saveProgress();
+        this.addPopup(tr.x, tr.y, `💎 FROZEN RELIC! +${pts}`, '#c4b5fd', 1.32);
+        this.callbacks.onToast('💎 Rare Frozen Relic uncovered (+1,200 Warmth & +250 Village Bank)!');
+      }
     }
 
     if (entRes.secretCaveEntered) {
+      this.unlockSnowglobe('secret_cabin');
       this.awardLevelSecret(this.entities.secretCave.x, this.entities.secretCave.y - 36, 'Secret Alpine Cave');
+      this.bankNewScore();
       this.audio.playChime(1.35);
       this.callbacks.onToast('🕳️ Secret Cave opened with your Broom! Entering the winding country road...');
       this.startBonus('cave');
@@ -789,11 +964,13 @@ export class GameEngine {
       offScreenSnow * 1.4 +
       entRes.rcSnowRemoved +
       entRes.helperSnowRemoved +
+      entRes.avalancheSnowRemoved +
+      entRes.flareSnowRemoved +
       entRes.truckSnowRemoved;
 
     if (gainedSnow > 0.25) {
       this.comboTimer = 1.75;
-      this.score += Math.round(gainedSnow * 1.6 * this.combo * (feverActive ? 2 : 1));
+      this.score += Math.round(gainedSnow * 1.6 * this.combo * (feverActive ? 2 : 1) * hearthMult);
       this.combo = Math.min(8, this.combo + dt * 0.45);
       if (!feverActive) {
         this.feverCharge = Math.min(100, this.feverCharge + Math.min(24, gainedSnow * 0.085));
@@ -856,6 +1033,34 @@ export class GameEngine {
       this.callbacks.onToast('🔥 CLUTCH SAVE! Rescued from the blizzard brink (+1,000 Warmth)!');
     }
 
+    // Award +1 Hot Cocoa Flare every 2,500 Warmth earned (up to 3 held)!
+    if (this.score >= this.nextFlareScoreMilestone) {
+      this.nextFlareScoreMilestone += 2500;
+      if (this.cocoaFlares < 3) {
+        this.cocoaFlares++;
+        this.callbacks.onToast('☕ Earned a Hot Cocoa Flare! Tap ☕ Flare (or press F) to warm the snowiest roof!');
+      }
+    }
+
+    // Hidden Weather Miracle: Clear ALL roofs clean (<4% load) during a raging Blizzard -> SECRET FROST-BOW!
+    if (
+      !this.frostBowEarnedThisRun &&
+      this.weather.blizzardIntensity > 0.35 &&
+      curLoad < 0.04 &&
+      !this.ended
+    ) {
+      this.frostBowEarnedThisRun = true;
+      this.frostBowTimer = 5.5;
+      const pts = Math.round(1500 * hearthMult);
+      this.score += pts;
+      this.unlockSnowglobe('storm_tamer');
+      this.audio.playChordBurst(true);
+      this.audio.triggerHaptic(24);
+      this.addBlastRing(this.world.width * 0.5, this.world.height * 0.3, 360, '#5eead4');
+      this.addPopup(this.world.width * 0.5, this.world.height * 0.24, `🌈 FROST-BOW MIRACLE! +${pts}`, '#5eead4', 1.48);
+      this.callbacks.onToast('🌈 STORM TAMER! You tamed a blizzard — Secret Winter Frost-Bow & Snowglobe unlocked!');
+    }
+
     if (!this.zenMode && !this.ended) {
       if (!this.broomFinishActive) {
         this.timeRemaining = Math.max(0, this.timeRemaining - dt);
@@ -864,6 +1069,7 @@ export class GameEngine {
         if (load >= 1.0) {
           this.ended = true;
           this.paused = true;
+          this.bankNewScore();
           this.callbacks.onShiftEnd(false, level, this.score);
         } else if (this.timeRemaining <= 0) {
           if (level.broomFinishRequired) {
@@ -885,6 +1091,8 @@ export class GameEngine {
             this.ended = true;
             this.paused = true;
             const summary = this.buildShiftSummary();
+            this.bankNewScore();
+            if (level.id === 1) this.unlockSnowglobe('quiet_window');
             this.recordWin(level.id, this.score, summary.stars);
             this.audio.playChime(1.25);
             this.callbacks.onShiftEnd(true, level, this.score, undefined, summary);
@@ -917,6 +1125,7 @@ export class GameEngine {
           this.ended = true;
           this.paused = true;
           const summary = this.buildShiftSummary();
+          this.bankNewScore();
           this.recordWin(level.id, this.score, summary.stars);
           this.audio.playChime(1.3);
           this.callbacks.onShiftEnd(true, level, this.score, undefined, summary);
@@ -960,6 +1169,10 @@ export class GameEngine {
       snownado: this.entities.snownado,
       helper: this.entities.helper,
       secretCave: this.entities.secretCave,
+      avalanches: this.entities.avalanches,
+      treasures: this.entities.treasures,
+      flares: this.entities.flares,
+      frostBowTimer: this.frostBowTimer,
       broomFinishActive: this.broomFinishActive,
       broomFinishPct: Math.round(this.broomFinishProgress * 100),
       popups: this.popups,
@@ -1022,6 +1235,11 @@ export class GameEngine {
       plowTruckVisible: this.currentLevel.allowPlowTruck || this.zenMode,
       plowTruckCooldown: this.plowCooldown,
       plowTruckMaxCooldown: PLOW_TRUCK_COOLDOWN_SEC,
+      cocoaFlares: this.cocoaFlares,
+      bankWarmth: this.progress.bankWarmth,
+      canBuyUpgrade: VILLAGE_UPGRADES.some(
+        (u) => !this.hasUpgrade(u.id) && this.progress.bankWarmth >= u.cost
+      ),
       audioUnlocked: this.audio.unlocked,
       audioMuted: this.audio.muted,
       musicMuted: this.audio.musicMuted,
@@ -1089,13 +1307,14 @@ export class GameEngine {
       }
 
       // Check clickable Little Sweeper Helper Bell first! (works with both raw finger tap & offset cursor)
+      const helperSec = this.hasUpgrade('festive_square') ? 20 : 15;
       if (
         !this.paused &&
-        (this.entities.tryActivateHelper(this.pointer.x, this.pointer.y, this.world) ||
-          (isTouch && this.entities.tryActivateHelper(rawX, rawY, this.world)))
+        (this.entities.tryActivateHelper(this.pointer.x, this.pointer.y, this.world, helperSec) ||
+          (isTouch && this.entities.tryActivateHelper(rawX, rawY, this.world, helperSec)))
       ) {
         this.audio.playChime(1.25);
-        this.callbacks.onToast('🧹 Little Sweeper Helper jumped in to sweep snowdrifts for 15s!');
+        this.callbacks.onToast(`🧹 Little Sweeper Helper jumped in to sweep snowdrifts for ${helperSec}s!`);
         this.pushHud();
         return;
       }
@@ -1182,9 +1401,11 @@ export class GameEngine {
         return;
       }
 
-      if (e.key >= '1' && e.key <= '6') {
+      if (e.key >= '1' && e.key <= '7') {
         const tool = TOOLS[Number(e.key) - 1];
         if (tool) this.selectTool(tool.id);
+      } else if (k === 'f') {
+        this.deployCocoaFlare();
       } else if (e.code === 'Space') {
         e.preventDefault();
         this.summonPlowTruck();
@@ -1213,6 +1434,9 @@ export class GameEngine {
         bestScores: parsed.bestScores ?? {},
         bestStars: parsed.bestStars ?? {},
         secretsFound: Array.isArray(parsed.secretsFound) ? parsed.secretsFound : [],
+        bankWarmth: typeof parsed.bankWarmth === 'number' ? parsed.bankWarmth : 0,
+        upgrades: Array.isArray(parsed.upgrades) ? parsed.upgrades : [],
+        snowglobes: Array.isArray(parsed.snowglobes) ? parsed.snowglobes : [],
       };
     } catch {
       // ignore

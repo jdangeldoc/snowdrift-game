@@ -1,5 +1,8 @@
 import type {
   AmbientVehicle,
+  AvalancheBall,
+  BuriedTreasure,
+  CocoaFlare,
   HazardProjectile,
   LevelDef,
   MagicSnowball,
@@ -13,6 +16,7 @@ import type {
   SnownadoState,
   SweeperHelperState,
   ToolId,
+  TreasureKind,
 } from './types';
 import type { SnowWorld } from './snow';
 
@@ -22,6 +26,11 @@ export interface EntityStepEvents {
   rcSnowRemoved: number;
   truckSnowRemoved: number;
   helperSnowRemoved: number;
+  avalancheSnowRemoved: number;
+  flareSnowRemoved: number;
+  avalancheKills: Array<{ x: number; y: number }>;
+  treasuresCollected: Array<{ x: number; y: number; kind: TreasureKind }>;
+  snowmanAssistPos: { x: number; y: number } | null;
   ambientBonus: number;
   yetiStomp: boolean;
   smallMonsterHit: string | null;
@@ -49,6 +58,9 @@ export class EntityManager {
   ambientVehicle: AmbientVehicle | null = null;
   monsters: MonsterEntity[] = [];
   projectiles: HazardProjectile[] = [];
+  avalanches: AvalancheBall[] = [];
+  treasures: BuriedTreasure[] = [];
+  flares: CocoaFlare[] = [];
 
   magicSnowball: MagicSnowball = {
     active: false,
@@ -113,6 +125,7 @@ export class EntityManager {
   private snownadoSpawnTimer = 10;
   private helperSpawnTimer = 8;
   private caveSpawnTimer = 10;
+  private treasureSpawnTimer = 7;
   private snowmanCheers = 0;
   private snowmanSecretGiven = false;
 
@@ -122,6 +135,9 @@ export class EntityManager {
     this.rcPlowsRemaining = MAX_RC_PLOWS_PER_LEVEL;
     this.monsters = [];
     this.projectiles = [];
+    this.avalanches = [];
+    this.treasures = [];
+    this.flares = [];
     this.plowTruck.active = false;
     this.ambientVehicle = null;
     this.magicSnowball.active = false;
@@ -149,6 +165,7 @@ export class EntityManager {
     this.snownadoSpawnTimer = isLate ? 9.0 : level.id === 4 ? 15.0 : 9999;
     this.helperSpawnTimer = isLate ? 6.5 : 9999;
     this.caveSpawnTimer = level.id >= 3 ? (isLate ? 8.0 : 11.5) : 9999;
+    this.treasureSpawnTimer = 6.5;
 
     world.ledges.forEach((ledge, idx) => {
       if (ledge.config.snowmanX !== undefined) {
@@ -162,6 +179,8 @@ export class EntityManager {
           happyTimer: 0,
           buriedRatio: 0,
           scarfWave: 0,
+          hasShades: false,
+          throwCooldown: 2,
         });
       }
     });
@@ -209,14 +228,14 @@ export class EntityManager {
   }
 
   /** Called on pointerdown — checks if player clicked the glowing Helper Bell! */
-  tryActivateHelper(x: number, y: number, world: SnowWorld): boolean {
+  tryActivateHelper(x: number, y: number, world: SnowWorld, durationSec = 15): boolean {
     if (this.helper.mode !== 'bell') return false;
     const dist = Math.hypot(x - this.helper.bellX, y - this.helper.bellY);
     if (dist > 58) return false;
 
     this.helper.mode = 'active';
-    this.helper.life = 15;
-    this.helper.maxLife = 15;
+    this.helper.life = durationSec;
+    this.helper.maxLife = durationSec;
     this.helper.ledgeIndex = 0;
     const ledge = world.ledges[0];
     this.helper.x = ledge ? ledge.x + ledge.width * 0.5 : x;
@@ -272,6 +291,65 @@ export class EntityManager {
     });
     this.rcPlowsRemaining--;
     return 'deployed';
+  }
+
+  /** Launch a Controlled Roof Avalanche snowball off an elevated roof edge! */
+  launchAvalanche(x: number, y: number, dir: 1 | -1): void {
+    this.avalanches.push({
+      id: this.nextId++,
+      x,
+      y: y - 14,
+      vx: dir * 230,
+      vy: -85,
+      radius: 24,
+      spin: 0,
+      groundedLedge: -1,
+      life: 0,
+    });
+  }
+
+  /** Drop a glowing Hot Cocoa Flare warmth bubble onto the heaviest snow-burdened roof! */
+  deployCocoaFlare(world: SnowWorld): { x: number; y: number } | null {
+    if (world.ledges.length === 0) return null;
+    let bestLedgeIdx = 0;
+    let bestCol = 0;
+    let bestDepth = -1;
+    world.ledges.forEach((ledge, idx) => {
+      for (let c = 2; c < ledge.cols - 2; c += 2) {
+        const d = world.getTotalDepth(ledge, c);
+        if (d > bestDepth) {
+          bestDepth = d;
+          bestLedgeIdx = idx;
+          bestCol = c;
+        }
+      }
+    });
+    const ledge = world.ledges[bestLedgeIdx];
+    const fx = ledge.x + (bestCol + 0.5) * ledge.colWidth;
+    const fy = world.getBaseYAtX(ledge, fx);
+    this.flares.push({
+      id: this.nextId++,
+      ledgeIndex: bestLedgeIdx,
+      x: fx,
+      y: fy,
+      radius: 140,
+      life: 6.5,
+      maxLife: 6.5,
+    });
+    for (let k = 0; k < 20; k++) {
+      world.spawnParticle(
+        fx + (Math.random() - 0.5) * 32,
+        fy - 12,
+        (Math.random() - 0.5) * 110,
+        -60 - Math.random() * 90,
+        3.5,
+        'warmth',
+        0.9,
+        0,
+        0.15
+      );
+    }
+    return { x: fx, y: fy };
   }
 
   summonPlowTruck(world: SnowWorld): boolean {
@@ -350,6 +428,11 @@ export class EntityManager {
       rcSnowRemoved: 0,
       truckSnowRemoved: 0,
       helperSnowRemoved: 0,
+      avalancheSnowRemoved: 0,
+      flareSnowRemoved: 0,
+      avalancheKills: [],
+      treasuresCollected: [],
+      snowmanAssistPos: null,
       ambientBonus: 0,
       yetiStomp: false,
       smallMonsterHit: null,
@@ -492,7 +575,10 @@ export class EntityManager {
           this.helper.mode = 'hidden';
         } else {
           const ledge = world.ledges[this.helper.ledgeIndex] ?? world.ledges[0];
-          this.helper.x += this.helper.dir * 165 * dt;
+          const nearFlare = this.flares.some(
+            (fl) => fl.ledgeIndex === this.helper.ledgeIndex && Math.abs(fl.x - this.helper.x) < fl.radius
+          );
+          this.helper.x += this.helper.dir * (nearFlare ? 248 : 165) * dt;
           this.helper.y = world.getBaseYAtX(ledge, this.helper.x);
 
           // Helper cheerfully sweeps snowdrifts clean!
@@ -702,6 +788,7 @@ export class EntityManager {
           this.snowmanCheers++;
           if (this.snowmanCheers >= 4) {
             this.snowmanSecretGiven = true;
+            s.hasShades = true;
             events.snowmanSecretPos = { x: s.x, y: s.y - 44 };
             for (let k = 0; k < 24; k++) {
               world.spawnParticle(
@@ -720,12 +807,218 @@ export class EntityManager {
         }
         s.happyTimer = 1.6;
       }
+
+      // Cool-Shades Snowman periodically hurls a golden snowball at nearby monsters!
+      if (s.hasShades && this.monsters.length > 0) {
+        s.throwCooldown -= dt;
+        if (s.throwCooldown <= 0) {
+          const target = this.monsters.find(
+            (m) => !m.knockedOff && Math.hypot(m.x - s.x, m.y - s.y) < 380
+          );
+          if (target) {
+            s.throwCooldown = 4.2;
+            s.wobbleVel += Math.sign(target.x - s.x || 1) * 7;
+            target.hp -= 10;
+            target.hitFlash = 0.35;
+            target.vx += Math.sign(target.x - s.x || 1) * 240;
+            if (target.hp <= 0) {
+              target.knockedOff = true;
+              target.vy = -220;
+            }
+            events.snowmanAssistPos = { x: target.x, y: target.y - 18 };
+            for (let k = 0; k < 14; k++) {
+              world.spawnParticle(
+                target.x,
+                target.y,
+                (Math.random() - 0.5) * 170,
+                -60 - Math.random() * 100,
+                3,
+                'warmth',
+                0.7,
+                0,
+                0.15
+              );
+            }
+          }
+        }
+      }
       if (s.happyTimer > 0) s.happyTimer = Math.max(0, s.happyTimer - dt);
 
       const springAccel = -28 * s.wobble - 5.2 * s.wobbleVel + windX * 0.004;
       s.wobbleVel += springAccel * dt;
       s.wobble += s.wobbleVel * dt;
       s.wobble = Math.max(-0.45, Math.min(0.45, s.wobble));
+    }
+
+    // 1B. Controlled Roof Avalanches rolling across lower ledges & bowling over monsters!
+    for (let i = this.avalanches.length - 1; i >= 0; i--) {
+      const av = this.avalanches[i];
+      av.life += dt;
+      av.spin += dt * Math.sign(av.vx || 1) * 9.5;
+      if (av.groundedLedge === -1) {
+        av.vy += 560 * dt;
+        av.x += av.vx * dt;
+        av.y += av.vy * dt;
+        for (let li = 0; li < world.ledges.length; li++) {
+          const l = world.ledges[li];
+          if (av.vy > 0 && av.x >= l.x && av.x <= l.x + l.width) {
+            const by = world.getBaseYAtX(l, av.x);
+            if (av.y + av.radius >= by && av.y - av.radius <= by + 26) {
+              av.groundedLedge = li;
+              av.y = by - av.radius;
+              av.vy = 0;
+              av.vx = Math.sign(av.vx || 1) * 300;
+              break;
+            }
+          }
+        }
+      } else {
+        const l = world.ledges[av.groundedLedge];
+        if (!l || av.x < l.x - 16 || av.x > l.x + l.width + 16) {
+          av.groundedLedge = -1;
+        } else {
+          av.x += av.vx * dt;
+          av.y = world.getBaseYAtX(l, av.x) - av.radius;
+          const minC = Math.max(0, Math.floor((av.x - av.radius - l.x) / l.colWidth));
+          const maxC = Math.min(l.cols - 1, Math.ceil((av.x + av.radius - l.x) / l.colWidth));
+          for (let c = minC; c <= maxC; c++) {
+            const rem = l.powder[c] + l.packed[c] * 0.85;
+            l.powder[c] = 0;
+            l.packed[c] *= 0.15;
+            events.avalancheSnowRemoved += rem;
+            if (rem > 0.2) {
+              av.radius = Math.min(38, av.radius + rem * 0.012);
+            }
+          }
+          if (Math.random() < 0.75) {
+            world.spawnParticle(
+              av.x,
+              av.y + av.radius * 0.6,
+              -av.vx * 0.25 + (Math.random() - 0.5) * 90,
+              -80 - Math.random() * 90,
+              3.2,
+              'spray',
+              0.7,
+              0,
+              0.35
+            );
+          }
+        }
+      }
+      // Bowl over any monster in the avalanche's path!
+      for (const m of this.monsters) {
+        if (!m.knockedOff && Math.hypot(m.x - av.x, m.y - av.y) < av.radius + m.radius + 14) {
+          m.knockedOff = true;
+          m.vx = Math.sign(av.vx || 1) * 340;
+          m.vy = -270;
+          events.avalancheKills.push({ x: m.x, y: m.y });
+        }
+      }
+      if (av.y > world.height + 80 || av.x < -120 || av.x > world.width + 120 || av.life > 6) {
+        this.avalanches.splice(i, 1);
+      }
+    }
+
+    // 1C. Buried Variable-Ratio Treasures hidden inside snowdrifts!
+    if (world.ledges.length > 0) {
+      this.treasureSpawnTimer -= dt;
+      if (this.treasureSpawnTimer <= 0 && this.treasures.length < 2) {
+        this.treasureSpawnTimer = 10 + Math.random() * 5;
+        // Find a snowy column (depth >= 7) on a random ledge
+        const lIdx = Math.floor(Math.random() * world.ledges.length);
+        const l = world.ledges[lIdx];
+        const col = Math.floor(l.cols * (0.15 + Math.random() * 0.7));
+        if (world.getTotalDepth(l, col) >= 6.5) {
+          const kinds: TreasureKind[] = ['pinecone', 'thermos', 'handwarmer', 'relic'];
+          const kind = kinds[Math.floor(Math.random() * kinds.length)];
+          const tx = l.x + (col + 0.5) * l.colWidth;
+          this.treasures.push({
+            id: this.nextId++,
+            ledgeIndex: lIdx,
+            x: tx,
+            y: world.getBaseYAtX(l, tx),
+            kind,
+            pulsePhase: 0,
+            collected: false,
+          });
+        }
+      }
+      for (let i = this.treasures.length - 1; i >= 0; i--) {
+        const tr = this.treasures[i];
+        tr.pulsePhase += dt * 6;
+        const l = world.ledges[tr.ledgeIndex];
+        if (!l) {
+          this.treasures.splice(i, 1);
+          continue;
+        }
+        tr.y = world.getBaseYAtX(l, tr.x);
+        const col = Math.min(l.cols - 1, Math.max(0, Math.floor((tr.x - l.x) / l.colWidth)));
+        const depth = world.getTotalDepth(l, col);
+        const touched =
+          pointer.inside && Math.hypot(pointer.x - tr.x, pointer.y - (tr.y - 10)) < 44 && depth < 12;
+        if (depth <= 4.2 || touched) {
+          events.treasuresCollected.push({ x: tr.x, y: tr.y - 16, kind: tr.kind });
+          for (let k = 0; k < 20; k++) {
+            world.spawnParticle(
+              tr.x,
+              tr.y - 10,
+              (Math.random() - 0.5) * 190,
+              -80 - Math.random() * 130,
+              3.2,
+              'warmth',
+              0.9,
+              0,
+              0.1
+            );
+          }
+          this.treasures.splice(i, 1);
+        }
+      }
+    }
+
+    // 1D. Active Hot Cocoa Flares (6.5s glowing warmth bubble melting nearby snow & ice!)
+    for (let i = this.flares.length - 1; i >= 0; i--) {
+      const fl = this.flares[i];
+      fl.life -= dt;
+      if (fl.life <= 0) {
+        this.flares.splice(i, 1);
+        continue;
+      }
+      const l = world.ledges[fl.ledgeIndex];
+      if (!l) continue;
+      fl.y = world.getBaseYAtX(l, fl.x);
+      const minC = Math.max(0, Math.floor((fl.x - fl.radius - l.x) / l.colWidth));
+      const maxC = Math.min(l.cols - 1, Math.ceil((fl.x + fl.radius - l.x) / l.colWidth));
+      for (let c = minC; c <= maxC; c++) {
+        const cx = l.x + (c + 0.5) * l.colWidth;
+        const d = Math.abs(cx - fl.x);
+        if (d > fl.radius) continue;
+        const f = 1 - d / fl.radius;
+        const tp = Math.min(l.powder[c], 52 * f * dt);
+        const tpk = Math.min(l.packed[c], 34 * f * dt);
+        const ti = Math.min(l.ice[c], 26 * f * dt);
+        l.powder[c] -= tp;
+        l.packed[c] -= tpk;
+        l.ice[c] -= ti;
+        const tot = tp + tpk + ti;
+        if (tot > 0.01) {
+          l.wetSheen[c] = Math.min(1, l.wetSheen[c] + tot * 0.2);
+          events.flareSnowRemoved += tot;
+        }
+      }
+      if (Math.random() < dt * 14) {
+        world.spawnParticle(
+          fl.x + (Math.random() - 0.5) * 44,
+          fl.y - 14,
+          (Math.random() - 0.5) * 28,
+          -45 - Math.random() * 55,
+          4.5,
+          Math.random() < 0.45 ? 'warmth' : 'steam',
+          0.95,
+          0,
+          0.2
+        );
+      }
     }
 
     // 2. Update Mini RC Plows

@@ -210,6 +210,50 @@ export class SnowWorld {
     }
   }
 
+  /** Cryo Ice Pick: shatters a wide continuous cyan ice slab in ONE glittering burst! */
+  triggerCryoShatterAt(
+    ledge: LedgeState,
+    centerX: number,
+    radius = 150
+  ): { iceShattered: number; totalRemoved: number } {
+    let iceShattered = 0;
+    let totalRemoved = 0;
+    const minCol = Math.max(0, Math.floor((centerX - radius - ledge.x) / ledge.colWidth));
+    const maxCol = Math.min(ledge.cols - 1, Math.ceil((centerX + radius - ledge.x) / ledge.colWidth));
+    for (let c = minCol; c <= maxCol; c++) {
+      const cx = ledge.x + (c + 0.5) * ledge.colWidth;
+      const d = Math.abs(cx - centerX);
+      if (d > radius) continue;
+      const falloff = Math.pow(1 - d / radius, 0.4);
+      const takeI = ledge.ice[c];
+      const takePk = ledge.packed[c] * 0.45 * falloff;
+      const takeP = ledge.powder[c] * 0.25 * falloff;
+      ledge.ice[c] = 0;
+      ledge.packed[c] -= takePk;
+      ledge.powder[c] -= takeP;
+      iceShattered += takeI;
+      totalRemoved += takeI + takePk + takeP;
+    }
+
+    const baseY = this.getBaseYAtX(ledge, centerX);
+    for (let k = 0; k < 28; k++) {
+      const ang = -Math.PI * 0.1 - Math.random() * Math.PI * 0.8;
+      const spd = 120 + Math.random() * 230;
+      this.spawnParticle(
+        centerX + (Math.random() - 0.5) * Math.min(radius, 120),
+        baseY - 8 - Math.random() * 14,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd - 40,
+        3.2 + Math.random() * 3.2,
+        k % 4 === 0 ? 'spark' : 'ice_shard',
+        0.75 + Math.random() * 0.4,
+        0,
+        0.2
+      );
+    }
+    return { iceShattered, totalRemoved };
+  }
+
   /** Tool Alchemy: Salt + Heater Flame triggers a massive 210px FLASH STEAM BLAST! */
   triggerSteamBlastAt(ledge: LedgeState, centerX: number, radius = 210): number {
     let removed = 0;

@@ -6,6 +6,7 @@ export type SpriteKey =
   | 'tool_rake'
   | 'tool_shovel'
   | 'tool_salt'
+  | 'tool_pick'
   | 'tool_blower'
   | 'tool_rcplow'
   | 'tool_thermal'
@@ -22,6 +23,7 @@ const SPRITE_PATHS: Record<SpriteKey, string> = {
   tool_rake: './sprites/tool_rake.png',
   tool_shovel: './sprites/tool_shovel.png',
   tool_salt: './sprites/tool_salt.png',
+  tool_pick: './sprites/tool_pick.png',
   tool_blower: './sprites/tool_blower.png',
   tool_rcplow: './sprites/tool_rcplow.png',
   tool_thermal: './sprites/tool_thermal.png',

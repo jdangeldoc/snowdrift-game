@@ -1,6 +1,9 @@
 import type {
   AmbientVehicle,
+  AvalancheBall,
   BlastRing,
+  BuriedTreasure,
+  CocoaFlare,
   FloatingPopup,
   HazardProjectile,
   LedgeState,
@@ -33,6 +36,10 @@ export interface RenderContextState {
   snownado: SnownadoState;
   helper: SweeperHelperState;
   secretCave: SecretCaveState;
+  avalanches: AvalancheBall[];
+  treasures: BuriedTreasure[];
+  flares: CocoaFlare[];
+  frostBowTimer: number;
   broomFinishActive: boolean;
   broomFinishPct: number;
   popups: FloatingPopup[];
@@ -61,6 +68,7 @@ const TOOL_SPRITE_MAP: Record<ToolId, SpriteKey> = {
   rake: 'tool_rake',
   shovel: 'tool_shovel',
   salt: 'tool_salt',
+  pick: 'tool_pick',
   blower: 'tool_blower',
   rcplow: 'tool_rcplow',
   thermal: 'tool_thermal',
@@ -124,9 +132,12 @@ export class GameRenderer {
     // 1a. Soft Parallax Background Bokeh Snow (Layer 1 depth!)
     this.drawParallaxSnow(ctx, width, height, this.bgBokeh, s.windX * 0.22, s.time, s.level.act, true);
 
-    // 1b. Sunbreak Fever Golden God-Rays piercing the winter sky!
+    // 1b. Sunbreak Fever Golden God-Rays & Secret Winter Frost-Bow!
     if (s.feverActive) {
       this.drawSunbreakRays(ctx, width, height, s.feverTimer, s.time);
+    }
+    if (s.frostBowTimer > 0) {
+      this.drawFrostBow(ctx, width, height, s.frostBowTimer);
     }
 
     // 2. Backdrop Silhouette or Screenshot Homage Card
@@ -161,6 +172,17 @@ export class GameRenderer {
     // 6. Smooth Spline Snowdrifts + Heavy Packed Layer + Glowing Cyan Black Ice + Diamond Sparkles
     for (const ledge of s.world.ledges) {
       this.drawSnowdrift(ctx, ledge, s.world, s.time, s.level.act);
+    }
+
+    // 6a. Buried Snowdrift Treasure Glints & Glowing Hot Cocoa Flares!
+    if (s.treasures.length > 0) {
+      this.drawBuriedTreasures(ctx, s.treasures, s.time);
+    }
+    if (s.flares.length > 0) {
+      this.drawCocoaFlares(ctx, s.flares, s.time);
+    }
+    if (s.avalanches.length > 0) {
+      this.drawAvalanches(ctx, s.avalanches);
     }
 
     // 6b. Secret Cave inside Large Alpine Rocks (Sweep w/ Broom to open & enter!)
@@ -945,6 +967,27 @@ export class GameRenderer {
     ctx.arc(4.5, -43, 1.8, 0, Math.PI * 2);
     ctx.fill();
 
+    // Cool aviator shades once cheered 4x (Snowman counter-attack Easter Egg!)
+    if (s.hasShades) {
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.2;
+      this.roundRect(ctx, -10.5, -46.5, 9, 6.2, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      this.roundRect(ctx, 1.5, -46.5, 9, 6.2, 2.5);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-1.5, -44);
+      ctx.lineTo(1.5, -44);
+      ctx.stroke();
+      // Cool cyan lens glint
+      ctx.fillStyle = 'rgba(125, 211, 252, 0.7)';
+      ctx.fillRect(-8.5, -45, 3, 1.5);
+      ctx.fillRect(3.5, -45, 3, 1.5);
+    }
+
     ctx.fillStyle = '#f97316';
     ctx.beginPath();
     ctx.moveTo(0, -40);
@@ -1728,6 +1771,140 @@ export class GameRenderer {
     this.roundRect(ctx, barX, by + 36, Math.max(6, (barW * pct) / 100), 8, 4);
     ctx.fill();
 
+    ctx.restore();
+  }
+
+  /** Luminous Secret Winter Frost-Bow (ice rainbow) arching across the sky on Blizzard Miracle! */
+  private drawFrostBow(ctx: CanvasRenderingContext2D, w: number, h: number, timer: number): void {
+    const alpha = Math.min(1, timer * 0.8) * 0.42;
+    const cx = w * 0.5;
+    const cy = h * 0.92;
+    const baseR = Math.min(w * 0.56, h * 0.82);
+    const colors = ['#fca5a5', '#fde047', '#6ee7b7', '#7dd3fc', '#c4b5fd'];
+    ctx.save();
+    colors.forEach((col, i) => {
+      ctx.strokeStyle = col;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR - i * 11, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+    });
+    ctx.restore();
+  }
+
+  /** Mysterious twinkling golden glint peeking from inside a snowdrift (Variable-Ratio Treasure!) */
+  private drawBuriedTreasures(ctx: CanvasRenderingContext2D, treasures: BuriedTreasure[], time: number): void {
+    ctx.save();
+    for (const tr of treasures) {
+      const pulse = 0.65 + 0.35 * Math.sin(tr.pulsePhase);
+      const gx = tr.x;
+      const gy = tr.y - 8;
+      const halo = ctx.createRadialGradient(gx, gy, 2, gx, gy, 24 * pulse);
+      halo.addColorStop(0, `rgba(254, 240, 138, ${(0.75 * pulse).toFixed(3)})`);
+      halo.addColorStop(0.55, `rgba(245, 158, 11, ${(0.32 * pulse).toFixed(3)})`);
+      halo.addColorStop(1, 'rgba(245, 158, 11, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(gx, gy, 24 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rotating 4-point treasure star glint
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.rotate(Math.sin(time * 3 + tr.id) * 0.35);
+      const r = 7 + pulse * 4;
+      ctx.strokeStyle = '#fef9c3';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-r, 0);
+      ctx.lineTo(r, 0);
+      ctx.moveTo(0, -r);
+      ctx.lineTo(0, r);
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath();
+      ctx.arc(0, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+  }
+
+  /** Glowing Hot Cocoa Flare warmth bubble melting snow & supercharging Little Helper! */
+  private drawCocoaFlares(ctx: CanvasRenderingContext2D, flares: CocoaFlare[], time: number): void {
+    ctx.save();
+    for (const fl of flares) {
+      const pct = Math.max(0, fl.life / fl.maxLife);
+      const pulse = 0.92 + 0.08 * Math.sin(time * 8 + fl.id);
+      const r = fl.radius * pulse;
+
+      // Cozy radiant warmth bubble
+      const g = ctx.createRadialGradient(fl.x, fl.y - 12, 8, fl.x, fl.y - 12, r);
+      g.addColorStop(0, `rgba(251, 191, 36, ${(0.34 * pct + 0.1).toFixed(3)})`);
+      g.addColorStop(0.6, `rgba(249, 115, 22, ${(0.16 * pct).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(fl.x, fl.y - 12, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Subtle dashed bubble rim
+      ctx.strokeStyle = `rgba(253, 224, 71, ${(0.48 * pct).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      ctx.arc(fl.x, fl.y - 12, r * 0.85, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Steaming brass Hot Cocoa lantern mug sitting on the ledge
+      ctx.fillStyle = '#b45309';
+      this.roundRect(ctx, fl.x - 11, fl.y - 22, 22, 20, 5);
+      ctx.fill();
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#fef3c7';
+      ctx.fillRect(fl.x - 8, fl.y - 20, 16, 4);
+      // Mug handle
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(fl.x + 11, fl.y - 12, 5, -Math.PI * 0.5, Math.PI * 0.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Rolling giant snowball launched by Blower Roof Avalanche! */
+  private drawAvalanches(ctx: CanvasRenderingContext2D, avalanches: AvalancheBall[]): void {
+    ctx.save();
+    for (const av of avalanches) {
+      ctx.save();
+      ctx.translate(av.x, av.y);
+      ctx.rotate(av.spin);
+
+      const grad = ctx.createRadialGradient(-av.radius * 0.3, -av.radius * 0.3, 3, 0, 0, av.radius);
+      grad.addColorStop(0, '#ffffff');
+      grad.addColorStop(0.7, '#e2eef8');
+      grad.addColorStop(1, '#93c5fd');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, av.radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Swirling snow texture arcs so rolling rotation pops
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, av.radius * 0.62, 0, Math.PI * 0.85);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(0, 0, av.radius * 0.36, Math.PI, Math.PI * 1.85);
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
   }
 

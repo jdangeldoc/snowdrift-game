@@ -2,7 +2,8 @@ import './styles.css';
 import { GameEngine } from './game/engine';
 import { LEVELS } from './game/levels';
 import { TOOLS } from './game/tools';
-import type { HudSnapshot, LevelDef, ShiftSummary } from './game/types';
+import { SNOWGLOBES, VILLAGE_UPGRADES } from './game/village';
+import type { HudSnapshot, LevelDef, ShiftSummary, VillageUpgradeId } from './game/types';
 import type { BonusHudInfo } from './game/bonus/bonusTypes';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -32,6 +33,7 @@ const hudHeartsBlock = document.getElementById('hud-hearts-block') as HTMLElemen
 const hudHearts = document.getElementById('hud-hearts') as HTMLElement;
 const toolDock = document.getElementById('tool-dock') as HTMLElement;
 const btnLevels = document.getElementById('btn-levels') as HTMLButtonElement;
+const btnVillage = document.getElementById('btn-village') as HTMLButtonElement;
 const btnBonusMenu = document.getElementById('btn-bonus-menu') as HTMLButtonElement;
 const btnZen = document.getElementById('btn-zen') as HTMLButtonElement;
 const btnAudio = document.getElementById('btn-audio') as HTMLButtonElement;
@@ -39,6 +41,8 @@ const audioIcon = document.getElementById('audio-icon') as HTMLElement;
 const audioLabel = document.getElementById('audio-label') as HTMLElement;
 const btnMusic = document.getElementById('btn-music') as HTMLButtonElement;
 const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
+const btnCocoaFlare = document.getElementById('btn-cocoa-flare') as HTMLButtonElement;
+const flareCountEl = document.getElementById('flare-count') as HTMLElement;
 const btnPlowTruck = document.getElementById('btn-plow-truck') as HTMLButtonElement;
 const plowChargeFill = document.getElementById('plow-charge-fill') as HTMLElement;
 const plowCooldownLabel = document.getElementById('plow-cooldown-label') as HTMLElement;
@@ -71,6 +75,7 @@ const btnBonusContinue = document.getElementById('btn-bonus-continue') as HTMLBu
 let toastTimeout = 0;
 let pedalGasHeld = false;
 let pedalBrakeHeld = false;
+let globeRafId = 0;
 
 function showToast(msg: string): void {
   toastBanner.textContent = msg;
@@ -238,6 +243,10 @@ function renderHud(hud: HudSnapshot): void {
   btnPlowTruck.classList.toggle('ready', ready);
   plowChargeFill.style.width = `${Math.round(pct * 100)}%`;
   plowCooldownLabel.textContent = ready ? 'READY' : `${Math.ceil(hud.plowTruckCooldown)}s`;
+
+  btnCocoaFlare.classList.toggle('hidden', hud.cocoaFlares <= 0);
+  flareCountEl.textContent = `${hud.cocoaFlares}`;
+  btnVillage.classList.toggle('can-buy', hud.canBuyUpgrade);
 }
 
 function renderBonusHud(info: BonusHudInfo | null): void {
@@ -290,8 +299,254 @@ function renderBonusHud(info: BonusHudInfo | null): void {
 }
 
 function closeModal(): void {
+  if (globeRafId) {
+    cancelAnimationFrame(globeRafId);
+    globeRafId = 0;
+  }
   modalOverlay.classList.add('hidden');
   engine.paused = false;
+}
+
+function startInteractiveSnowglobe(canvasEl: HTMLCanvasElement, globeId: string): void {
+  if (globeRafId) cancelAnimationFrame(globeRafId);
+  const gCtx = canvasEl.getContext('2d');
+  if (!gCtx) return;
+  const def = SNOWGLOBES.find((g) => g.id === globeId) ?? SNOWGLOBES[0];
+
+  const flakes = Array.from({ length: 85 }, () => ({
+    x: (Math.random() - 0.5) * 160,
+    y: (Math.random() - 0.5) * 160,
+    vx: (Math.random() - 0.5) * 16,
+    vy: 14 + Math.random() * 24,
+    r: 1.5 + Math.random() * 2.5,
+  }));
+
+  let swirlEnergy = 1.6;
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+
+  const kick = (dx: number, dy: number) => {
+    swirlEnergy = Math.min(4.5, swirlEnergy + Math.hypot(dx, dy) * 0.045);
+    for (const f of flakes) {
+      f.vx += dx * 2.2 + (Math.random() - 0.5) * 70;
+      f.vy += dy * 2.2 - 35 - Math.random() * 65;
+    }
+  };
+
+  canvasEl.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    kick((Math.random() - 0.5) * 35, -35);
+    engine.audio.playPentatonicStep(4);
+  });
+  window.addEventListener('pointerup', () => {
+    dragging = false;
+  });
+  canvasEl.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    kick(e.clientX - lastX, e.clientY - lastY);
+    lastX = e.clientX;
+    lastY = e.clientY;
+  });
+
+  const cx = 100;
+  const cy = 92;
+  const rad = 82;
+  let lastT = performance.now();
+
+  const tick = (now: number) => {
+    if (!document.body.contains(canvasEl)) {
+      globeRafId = 0;
+      return;
+    }
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    swirlEnergy = Math.max(0.25, swirlEnergy - dt * 0.85);
+
+    gCtx.clearRect(0, 0, 200, 200);
+
+    // Pedestal base
+    gCtx.fillStyle = '#451a03';
+    gCtx.beginPath();
+    gCtx.roundRect(42, 162, 116, 26, 8);
+    gCtx.fill();
+    gCtx.fillStyle = '#d97706';
+    gCtx.fillRect(58, 168, 84, 8);
+
+    // Clipped glass sphere interior
+    gCtx.save();
+    gCtx.beginPath();
+    gCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+    gCtx.clip();
+
+    const sky = gCtx.createLinearGradient(0, cy - rad, 0, cy + rad);
+    sky.addColorStop(0, def.skyTop);
+    sky.addColorStop(1, def.skyBot);
+    gCtx.fillStyle = sky;
+    gCtx.fillRect(0, 0, 200, 200);
+
+    // Miniature cozy snowy hill + glowing cabin silhouette inside the dome
+    gCtx.fillStyle = '#e2eef8';
+    gCtx.beginPath();
+    gCtx.ellipse(cx, cy + 72, 92, 42, 0, 0, Math.PI * 2);
+    gCtx.fill();
+
+    // Miniature glowing landmark icon
+    gCtx.font = '38px sans-serif';
+    gCtx.textAlign = 'center';
+    gCtx.textBaseline = 'middle';
+    gCtx.fillText(def.icon, cx, cy + 16);
+
+    // Swirl miniature snowflakes inside glass sphere
+    for (const f of flakes) {
+      f.vx += (Math.sin(now * 0.002 + f.y * 0.05) * 28 * swirlEnergy - f.vx) * dt * 1.4;
+      f.vy += (28 - f.vy) * dt * 1.2;
+      f.x += f.vx * dt;
+      f.y += f.vy * dt;
+      if (f.y > rad - 10) {
+        f.y = -rad + 10;
+        f.x = (Math.random() - 0.5) * 140;
+      }
+      if (Math.hypot(f.x, f.y) > rad - 4) {
+        f.vx *= -0.6;
+        f.vy *= -0.6;
+      }
+      gCtx.fillStyle = 'rgba(255,255,255,0.9)';
+      gCtx.beginPath();
+      gCtx.arc(cx + f.x, cy + f.y, f.r, 0, Math.PI * 2);
+      gCtx.fill();
+    }
+    gCtx.restore();
+
+    // Crisp glossy glass rim & specular reflection arc
+    gCtx.strokeStyle = def.accent;
+    gCtx.lineWidth = 3;
+    gCtx.beginPath();
+    gCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+    gCtx.stroke();
+    gCtx.strokeStyle = 'rgba(255,255,255,0.45)';
+    gCtx.lineWidth = 4;
+    gCtx.lineCap = 'round';
+    gCtx.beginPath();
+    gCtx.arc(cx, cy, rad - 8, Math.PI * 1.15, Math.PI * 1.42);
+    gCtx.stroke();
+
+    globeRafId = requestAnimationFrame(tick);
+  };
+  globeRafId = requestAnimationFrame(tick);
+}
+
+function openVillageModal(tab: 'upgrades' | 'globes' = 'upgrades', selectedGlobeId?: string): void {
+  if (globeRafId) {
+    cancelAnimationFrame(globeRafId);
+    globeRafId = 0;
+  }
+  engine.paused = true;
+  modalOverlay.classList.remove('hidden');
+
+  const bank = Math.round(engine.progress.bankWarmth);
+  const ownedGlobes = engine.progress.snowglobes;
+  const activeGlobe = selectedGlobeId ?? ownedGlobes[0] ?? SNOWGLOBES[0].id;
+
+  const upgradesHtml = VILLAGE_UPGRADES.map((u) => {
+    const owned = engine.hasUpgrade(u.id);
+    const canAfford = bank >= u.cost;
+    return `
+      <div class="upgrade-card ${owned ? 'owned' : ''}">
+        <div>
+          <div class="level-card-top">
+            <span class="level-card-title">${u.icon} ${u.name}</span>
+          </div>
+          <div class="level-card-desc">${u.summary}</div>
+        </div>
+        <button class="upgrade-buy-btn ${owned ? 'owned' : ''}" data-upgrade-id="${u.id}" data-cost="${u.cost}" ${
+          owned || !canAfford ? 'disabled' : ''
+        }>
+          ${owned ? '✓ Restored & Active' : `🔥 Restore (${u.cost.toLocaleString()} Warmth)`}
+        </button>
+      </div>
+    `;
+  }).join('');
+
+  const globesHtml = SNOWGLOBES.map((g) => {
+    const unlocked = ownedGlobes.includes(g.id);
+    const selected = g.id === activeGlobe;
+    return `
+      <button class="globe-card ${selected ? 'selected' : ''} ${unlocked ? '' : 'locked'}" data-globe-id="${g.id}">
+        <div class="level-card-top">
+          <span class="level-card-title">${unlocked ? g.icon : '🔒'} ${g.name}</span>
+          <span class="level-badge">${unlocked ? '✓ Earned' : ''}</span>
+        </div>
+        <div class="level-card-desc">${g.unlockRule}</div>
+      </button>
+    `;
+  }).join('');
+
+  modalCard.innerHTML = `
+    <div class="modal-header">
+      <div>
+        <div class="modal-title">🏡 Cozy Snowbound Village & Trophy Lodge</div>
+        <div class="modal-sub">Spend earned Warmth Points to restore village landmarks, upgrade your hand tools & inspect your shakeable Snowglobes!</div>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span class="bank-pill">🔥 ${bank.toLocaleString()}</span>
+        <button id="modal-close" class="icon-btn" title="Close">✕</button>
+      </div>
+    </div>
+
+    <div class="village-tabs">
+      <button id="tab-upgrades" class="village-tab ${tab === 'upgrades' ? 'active' : ''}">🏡 Village & Tool Upgrades (${engine.progress.upgrades.length}/${VILLAGE_UPGRADES.length})</button>
+      <button id="tab-globes" class="village-tab ${tab === 'globes' ? 'active' : ''}">🔮 Snowglobe Shelf (${ownedGlobes.length}/${SNOWGLOBES.length})</button>
+    </div>
+
+    ${
+      tab === 'upgrades'
+        ? `<div class="upgrade-grid">${upgradesHtml}</div>`
+        : `
+          <div class="globe-stage">
+            <canvas id="snowglobe-canvas" width="200" height="200"></canvas>
+            <div class="modal-sub" style="margin-top:0;">Click or drag the Snowglobe to shake it! Select any unlocked globe below:</div>
+          </div>
+          <div class="snowglobe-grid">${globesHtml}</div>
+        `
+    }
+
+    <div class="modal-actions">
+      <button id="modal-resume" class="btn-secondary">Back to Snowdrift</button>
+    </div>
+  `;
+
+  modalCard.querySelector('#modal-close')?.addEventListener('click', closeModal);
+  modalCard.querySelector('#modal-resume')?.addEventListener('click', closeModal);
+  modalCard.querySelector('#tab-upgrades')?.addEventListener('click', () => openVillageModal('upgrades'));
+  modalCard.querySelector('#tab-globes')?.addEventListener('click', () => openVillageModal('globes', activeGlobe));
+
+  modalCard.querySelectorAll<HTMLButtonElement>('.upgrade-buy-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.upgradeId as VillageUpgradeId;
+      const cost = Number(btn.dataset.cost ?? 0);
+      if (engine.buyUpgrade(id, cost)) {
+        showToast('🏡 Village Upgrade Restored! Enjoy your permanent new power!');
+        openVillageModal('upgrades');
+      }
+    });
+  });
+
+  modalCard.querySelectorAll<HTMLButtonElement>('.globe-card').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const gid = btn.dataset.globeId;
+      if (gid && ownedGlobes.includes(gid)) {
+        openVillageModal('globes', gid);
+      }
+    });
+  });
+
+  if (tab === 'globes') {
+    const gc = modalCard.querySelector<HTMLCanvasElement>('#snowglobe-canvas');
+    if (gc) startInteractiveSnowglobe(gc, activeGlobe);
+  }
 }
 
 function openLevelSelect(): void {
@@ -500,6 +755,16 @@ const engine = new GameEngine(canvas, {
 btnLevels.addEventListener('click', () => {
   engine.audio.unlockFromGesture();
   openLevelSelect();
+});
+
+btnVillage.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  openVillageModal('upgrades');
+});
+
+btnCocoaFlare.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.deployCocoaFlare();
 });
 
 btnBonusMenu.addEventListener('click', () => {

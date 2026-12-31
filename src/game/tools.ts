@@ -33,12 +33,22 @@ export const TOOLS: ToolDef[] = [
     color: '#fbbf24',
   },
   {
+    id: 'pick',
+    name: 'Ice Pick',
+    sprite: './sprites/tool_pick.png',
+    key: '4',
+    unlockLevel: 3,
+    description: 'Precision Cryo Chisel — SHATTERS whole cyan black-ice slabs in one crystal crack!',
+    radius: 48,
+    color: '#0ea5e9',
+  },
+  {
     id: 'blower',
     name: 'Blower',
     sprite: './sprites/tool_blower.png',
-    key: '4',
+    key: '5',
     unlockLevel: 4,
-    description: 'Blasts accumulated SNOW sideways & pushes monsters. Blocked by ice!',
+    description: 'Blasts SNOW sideways & off high roofs for Roof Avalanches! Blocked by ice.',
     radius: 74,
     color: '#7dd3fc',
   },
@@ -46,7 +56,7 @@ export const TOOLS: ToolDef[] = [
     id: 'rcplow',
     name: 'RC Plow',
     sprite: './sprites/tool_rcplow.png',
-    key: '5',
+    key: '6',
     unlockLevel: 5,
     description: 'Deploy an autonomous mini plow (limit: 3 per shift).',
     radius: 34,
@@ -56,9 +66,9 @@ export const TOOLS: ToolDef[] = [
     id: 'thermal',
     name: 'Heater',
     sprite: './sprites/tool_thermal.png',
-    key: '6',
+    key: '7',
     unlockLevel: 7,
-    description: 'Blazing fire melts snow & ice fast! Runs 7s ON, then cools 5s OFF.',
+    description: 'Blazing fire melts snow & ice fast + triggers Steam Blasts on Salt!',
     radius: 64,
     color: '#f97316',
   },
@@ -73,6 +83,12 @@ export interface ToolAvailability {
   saltReady: boolean;
   feverActive?: boolean;
   steamBlastReady?: boolean;
+  pickShatterReady?: boolean;
+  upgrades?: {
+    gildedBroom?: boolean;
+    glacierPick?: boolean;
+    twinBlower?: boolean;
+  };
 }
 
 export interface ToolStepResult {
@@ -87,6 +103,8 @@ export interface ToolStepResult {
   monstersDefeated: number;
   defeatedMonsters: Array<{ x: number; y: number; isLarge: boolean }>;
   steamBlastPos: { x: number; y: number } | null;
+  cryoShatterPos: { x: number; y: number } | null;
+  avalancheLaunch: { x: number; y: number; dir: 1 | -1 } | null;
 }
 
 export function applyTool(
@@ -109,6 +127,8 @@ export function applyTool(
     monstersDefeated: 0,
     defeatedMonsters: [],
     steamBlastPos: null,
+    cryoShatterPos: null,
+    avalancheLaunch: null,
   };
 
   if (!pointer.inside || toolId === 'rcplow') return result;
@@ -138,7 +158,8 @@ export function applyTool(
 
   const tool = getToolDef(toolId);
   const feverScale = availability.feverActive ? 1.35 : 1.0;
-  const effRadius = tool.radius * feverScale;
+  const broomUpgrade = toolId === 'rake' && availability.upgrades?.gildedBroom ? 1.22 : 1.0;
+  const effRadius = tool.radius * feverScale * broomUpgrade;
   const segDx = pointer.x - pointer.prevX;
   const segDy = pointer.y - pointer.prevY;
   const segDist = Math.hypot(segDx, segDy);
@@ -340,6 +361,27 @@ export function applyTool(
               0.2
             );
           }
+        } else if (toolId === 'pick') {
+          // CRYO ICE PICK: Shatters entire continuous cyan ice slabs in ONE crystal burst!
+          if (ledge.ice[i] > 0.7) {
+            if (availability.pickShatterReady && !result.cryoShatterPos) {
+              const shatterRadius = availability.upgrades?.glacierPick ? 215 : 150;
+              const sh = world.triggerCryoShatterAt(ledge, cx, shatterRadius);
+              result.iceShattered += sh.iceShattered;
+              result.snowRemoved += sh.totalRemoved;
+              result.cryoShatterPos = { x: cx, y: surfaceY };
+            } else {
+              const chip = Math.min(ledge.ice[i], 14 * falloff * boost);
+              ledge.ice[i] -= chip;
+              result.iceShattered += chip;
+              result.snowRemoved += chip;
+            }
+          } else {
+            // Light chisel through packed snow
+            const chipPk = Math.min(ledge.packed[i], 8 * falloff * boost);
+            ledge.packed[i] -= chipPk;
+            result.snowRemoved += chipPk;
+          }
         } else if (toolId === 'blower') {
           if (ledge.ice[i] > 0.6) {
             result.iceHit = true;
@@ -349,10 +391,11 @@ export function applyTool(
             continue;
           }
 
+          const twinMult = availability.upgrades?.twinBlower ? 1.25 : 1.0;
           const pushCols = dirX * 3;
           const targetIdx = i + pushCols;
-          const shiftPowder = Math.min(ledge.powder[i], 70 * stepDt * falloff * boost);
-          const liftPacked = Math.min(ledge.packed[i], 22 * stepDt * falloff * boost);
+          const shiftPowder = Math.min(ledge.powder[i], 70 * stepDt * falloff * boost * twinMult);
+          const liftPacked = Math.min(ledge.packed[i], 22 * stepDt * falloff * boost * twinMult);
           ledge.powder[i] -= shiftPowder;
           ledge.packed[i] -= liftPacked;
 
@@ -361,6 +404,19 @@ export function applyTool(
             result.snowRemoved += shiftPowder * 0.6 + liftPacked;
           } else {
             result.snowRemoved += shiftPowder + liftPacked;
+            // TOOL ALCHEMY #2: Blowing snow off an elevated roof edge launches a CONTROLLED ROOF AVALANCHE!
+            const avThreshold = availability.upgrades?.twinBlower ? 0.35 : 0.62;
+            if (
+              !result.avalancheLaunch &&
+              ledge.y < world.height * 0.72 &&
+              shiftPowder + liftPacked > avThreshold
+            ) {
+              result.avalancheLaunch = {
+                x: dirX > 0 ? ledge.x + ledge.width + 6 : ledge.x - 6,
+                y: surfaceY,
+                dir: dirX,
+              };
+            }
           }
 
           if (shiftPowder + liftPacked > 0.12 && Math.random() < 0.5) {
@@ -450,6 +506,9 @@ export function applyTool(
     } else if (toolId === 'salt') {
       dmg = m.kind === 'wraith' ? 11 * dt * 4 : 3.2 * dt * 4;
       pushX = dirX * 65;
+    } else if (toolId === 'pick') {
+      dmg = (m.kind === 'wraith' || m.kind === 'yeti' ? 12 : 6.5) * dt * 5;
+      pushX = dirX * 210;
     } else if (toolId === 'blower') {
       dmg = m.kind === 'gremlin' || m.kind === 'elemental' ? 6.5 * dt * 5 : 2.4 * dt * 4;
       pushX = dirX * 420;

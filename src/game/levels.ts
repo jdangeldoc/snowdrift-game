@@ -94,8 +94,8 @@ export const LEVELS: LevelDef[] = [
     windStrength: 80,
     monsters: {},
     allowPlowTruck: false,
-    unlockedTools: ['rake', 'shovel', 'salt'],
-    unlockMessage: 'Unlocked Salt Shaker (3) — melts ICE super fast & nibbles a little snow!',
+    unlockedTools: ['rake', 'shovel', 'salt', 'pick'],
+    unlockMessage: 'Unlocked Salt Shaker (3) & Cryo Ice Pick (4) — shatter whole cyan ice slabs in one crack!',
     ledges: [
       {
         id: 'cafe-awning',
@@ -150,8 +150,8 @@ export const LEVELS: LevelDef[] = [
     monsters: { gremlinInterval: 10 },
     ambientVehicle: 'bus',
     allowPlowTruck: true,
-    unlockedTools: ['rake', 'shovel', 'salt', 'blower'],
-    unlockMessage: 'Unlocked Air Blower (4) + Plow Truck (Space, 1 per 18s)! Watch for Secret Cave rocks!',
+    unlockedTools: ['rake', 'shovel', 'salt', 'pick', 'blower'],
+    unlockMessage: 'Unlocked Air Blower (5) + Plow Truck (Space, 1 per 18s)! Blast high roofs for Roof Avalanches!',
     ledges: [
       {
         id: 'bus-shelter',
@@ -197,8 +197,8 @@ export const LEVELS: LevelDef[] = [
     monsters: { gremlinInterval: 9.6, wraithInterval: 15.5 },
     ambientVehicle: 'car',
     allowPlowTruck: true,
-    unlockedTools: ['rake', 'shovel', 'salt', 'blower', 'rcplow'],
-    unlockMessage: 'Unlocked Mini RC Plow (5 — 3 left)! Tap the Helper icon & DODGE the lethal Snownado!',
+    unlockedTools: ['rake', 'shovel', 'salt', 'pick', 'blower', 'rcplow'],
+    unlockMessage: 'Unlocked Mini RC Plow (6 — 3 left)! Tap the Helper icon & DODGE the lethal Snownado!',
     ledges: [
       {
         id: 'bridge-arch-l',
@@ -256,7 +256,7 @@ export const LEVELS: LevelDef[] = [
       wraithInterval: 11.2,
     },
     allowPlowTruck: true,
-    unlockedTools: ['rake', 'shovel', 'salt', 'blower', 'rcplow'],
+    unlockedTools: ['rake', 'shovel', 'salt', 'pick', 'blower', 'rcplow'],
     unlockMessage: 'Watch for the Snownado dropping from top roofs & tap the Little Sweeper Helper!',
     ledges: [
       {
@@ -299,7 +299,7 @@ export const LEVELS: LevelDef[] = [
   {
     id: 7,
     name: 'Mountain Depot',
-    subtitle: 'Domed depot canopy, Snownado, Yeti & blazing Heater (6: 7s ON / 5s OFF)!',
+    subtitle: 'Domed depot canopy, Snownado, Yeti & blazing Heater (7: 7s ON / 5s OFF)!',
     act: 4,
     actName: 'Aurora & Dawn',
     secretHint: 'Trigger a Salt + Heater Steam Blast or open the Secret Cave!',
@@ -319,8 +319,8 @@ export const LEVELS: LevelDef[] = [
     },
     ambientVehicle: 'train',
     allowPlowTruck: true,
-    unlockedTools: ['rake', 'shovel', 'salt', 'blower', 'rcplow', 'thermal'],
-    unlockMessage: 'Unlocked Heater (6 — 7s ON / 5s OFF)! Dodge lethal Snownados & large monsters!',
+    unlockedTools: ['rake', 'shovel', 'salt', 'pick', 'blower', 'rcplow', 'thermal'],
+    unlockMessage: 'Unlocked Heater (7 — 7s ON / 5s OFF)! Combine with Salt (3) for Flash Steam Blasts!',
     ledges: [
       {
         id: 'depot-canopy',
@@ -371,7 +371,7 @@ export const LEVELS: LevelDef[] = [
     },
     ambientVehicle: 'bus',
     allowPlowTruck: true,
-    unlockedTools: ['rake', 'shovel', 'salt', 'blower', 'rcplow', 'thermal'],
+    unlockedTools: ['rake', 'shovel', 'salt', 'pick', 'blower', 'rcplow', 'thermal'],
     unlockMessage: 'FINAL STORM — survive until sunrise, then finish the last sweep with the BROOM (1)!',
     dawnFinish: true,
     broomFinishRequired: true,
