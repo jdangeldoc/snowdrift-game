@@ -1,6 +1,6 @@
 import './styles.css';
 import { GameEngine } from './game/engine';
-import { LEVELS } from './game/levels';
+import { getTodayDateKey, LEVELS } from './game/levels';
 import { TOOLS } from './game/tools';
 import { SNOWGLOBES, VILLAGE_UPGRADES } from './game/village';
 import type { HudSnapshot, LevelDef, ShiftSummary, VillageUpgradeId } from './game/types';
@@ -267,6 +267,8 @@ function renderBonusHud(info: BonusHudInfo | null): void {
 
   const isIcyDrive = info.phaseLabel.includes('Icy Country Road Drive');
   const isCaveSweep = info.phaseLabel.includes('Sweeping') || info.phaseLabel.includes('Jumping Into Car');
+  const isDirectTapBonus =
+    info.title.includes('SIEGE') || info.title.includes('AVALANCHE') || info.title.includes('TRAIN');
   bonusDrivePedals.classList.toggle('hidden', !isIcyDrive || info.finished);
   if (!isIcyDrive || info.finished) {
     pedalGasHeld = false;
@@ -278,11 +280,13 @@ function renderBonusHud(info: BonusHudInfo | null): void {
 
   bonusHintPill.textContent = info.hint;
   bonusHintPill.classList.toggle('hidden', info.finished);
-  btnBonusAction.classList.toggle('hidden', info.finished || isIcyDrive || isCaveSweep);
+  btnBonusAction.classList.toggle('hidden', info.finished || isIcyDrive || isCaveSweep || isDirectTapBonus);
   if (info.phaseLabel.includes('Flight')) {
     btnBonusAction.textContent = '🪽 Shed Wing Snow';
   } else if (info.phaseLabel.includes('Take Skis Off')) {
     btnBonusAction.textContent = '🎿 Take Skis Off!';
+  } else if (info.title.includes('ICE-BREAKER')) {
+    btnBonusAction.textContent = '🚢 Steam Ram';
   } else if (info.phaseLabel.includes('Chute') || info.phaseLabel.includes('Valley') || info.phaseLabel.includes('Pond')) {
     btnBonusAction.textContent = '🛷 Hop Bump';
   } else {
@@ -572,38 +576,59 @@ function openLevelSelect(): void {
     `;
   }).join('');
 
+  const todayKey = getTodayDateKey();
+  const dailyBest = engine.progress.dailyBestScores[todayKey] ?? 0;
+
   modalCard.innerHTML = `
     <div class="modal-header">
       <div>
-        <div class="modal-title">❄ Shifts & Bonus Adventures</div>
-        <div class="modal-sub">Play any snow-clearing shift or jump straight into the first-person Bonus Games!</div>
+        <div class="modal-title">❄ 16-Level Campaign, Daily Blizzard & Winter Arcade</div>
+        <div class="modal-sub">Play any shift across 4 Atmospheric Acts, tackle today's Daily Blizzard seed, or jump into 7 wild winter side games!</div>
       </div>
       <button id="modal-close" class="icon-btn" title="Close">✕</button>
     </div>
 
-    <div class="bonus-section-label">First-Person Bonus Games</div>
+    <button class="daily-card" id="launch-daily">
+      <div class="level-card-top">
+        <span class="level-card-title">📅 Daily Blizzard Challenge (${todayKey})</span>
+        <span class="level-badge">${dailyBest > 0 ? `Best: ${dailyBest.toLocaleString()}` : '2x Village Warmth!'}</span>
+      </div>
+      <div class="level-card-desc">60-second shared daily weather seed • All 7 tools unlocked • Double Village Bank Warmth!</div>
+    </button>
+
+    <div class="bonus-section-label">Winter Side-Game Arcade (7 Games)</div>
     <div class="bonus-grid">
       <button class="bonus-card" id="launch-bobsled">
-        <div class="level-card-top">
-          <span class="level-card-title">🛷 Midpoint: Bobsled Run</span>
-        </div>
-        <div class="level-card-desc">Icy luge chute → dodge alpine pines & fatal boulders → drift frozen ice → meet friends at camp!</div>
+        <div class="level-card-top"><span class="level-card-title">🛷 Bobsled Run</span></div>
+        <div class="level-card-desc">1st-person icy luge chute → pines & boulders → campfire with friends!</div>
       </button>
       <button class="bonus-card" id="launch-cave">
-        <div class="level-card-top">
-          <span class="level-card-title">🕳️ Secret Cave & Icy Drive</span>
-        </div>
-        <div class="level-card-desc">Sweep down a winding snowy road → jump in a car & drive icy curves and steep inclines to the country cabin!</div>
+        <div class="level-card-top"><span class="level-card-title">🕳️ Secret Cave Drive</span></div>
+        <div class="level-card-desc">Sweep winding road → jump in car & drive icy curves/hills to the cabin!</div>
+      </button>
+      <button class="bonus-card" id="launch-avalanche">
+        <div class="level-card-top"><span class="level-card-title">🧨 Avalanche Blaster</span></div>
+        <div class="level-card-desc">Toss dynamite onto alpine cornices for roaring chain-reaction avalanches!</div>
+      </button>
+      <button class="bonus-card" id="launch-train">
+        <div class="level-card-top"><span class="level-card-title">🚂 Blizzard Express</span></div>
+        <div class="level-card-desc">Race a speeding steam train — blast rail drifts, icicles & flip switches!</div>
+      </button>
+      <button class="bonus-card" id="launch-siege">
+        <div class="level-card-top"><span class="level-card-title">🏰 Snowball Fort Siege</span></div>
+        <div class="level-card-desc">3-lane Castle Crush-style snowball, giant boulder & ice-wall defense!</div>
+      </button>
+      <button class="bonus-card" id="launch-icebreaker">
+        <div class="level-card-top"><span class="level-card-title">🚢 Harbor Ice-Breaker</span></div>
+        <div class="level-card-desc">Drive an Arctic tugboat smashing cyan ice floes to rescue 5 sailboats!</div>
       </button>
       <button class="bonus-card" id="launch-finale">
-        <div class="level-card-top">
-          <span class="level-card-title">✈️ Finale: Plane & Ski Lodge</span>
-        </div>
-        <div class="level-card-desc">Bush-plane blizzard landing → ski vertical wall, powder bowl & black diamond → skis off for hot cocoa!</div>
+        <div class="level-card-top"><span class="level-card-title">✈️ Plane & Ski Lodge</span></div>
+        <div class="level-card-desc">Bush-plane blizzard landing → ski vertical wall & bowl → hot cocoa!</div>
       </button>
     </div>
 
-    <div class="bonus-section-label">Snow-Clearing Campaign (8 Levels)</div>
+    <div class="bonus-section-label">Snow-Clearing Campaign (16 Levels • 4 Acts)</div>
     <div class="level-grid">${cardsHtml}</div>
     <div class="modal-actions">
       <button id="modal-resume" class="btn-secondary">Resume</button>
@@ -612,6 +637,10 @@ function openLevelSelect(): void {
 
   modalCard.querySelector('#modal-close')?.addEventListener('click', closeModal);
   modalCard.querySelector('#modal-resume')?.addEventListener('click', closeModal);
+  modalCard.querySelector('#launch-daily')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startDailyBlizzard();
+  });
   modalCard.querySelector('#launch-bobsled')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
     engine.startBonus('bobsled');
@@ -619,6 +648,22 @@ function openLevelSelect(): void {
   modalCard.querySelector('#launch-cave')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
     engine.startBonus('cave');
+  });
+  modalCard.querySelector('#launch-avalanche')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('avalanche');
+  });
+  modalCard.querySelector('#launch-train')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('train');
+  });
+  modalCard.querySelector('#launch-siege')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('siege');
+  });
+  modalCard.querySelector('#launch-icebreaker')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('icebreaker');
   });
   modalCard.querySelector('#launch-finale')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
@@ -641,9 +686,12 @@ function openShiftEndModal(
   summary?: ShiftSummary
 ): void {
   modalOverlay.classList.remove('hidden');
-  const hasNext = engine.levelIndex < LEVELS.length - 1;
-  const isMidpoint = won && level.id === 4;
-  const isFinale = won && level.id === 8;
+  const isDaily = level.id === 99;
+  const hasNext = !isDaily && engine.levelIndex < LEVELS.length - 1;
+  const isAct1End = won && level.id === 4;
+  const isAct2End = won && level.id === 8;
+  const isAct3End = won && level.id === 12;
+  const isFinale = won && level.id === 16;
 
   // Zeigarnik "So Close!" framing on failure so immediate replay feels irresistible
   const secLeft = Math.max(1, Math.ceil(engine.getTimeRemaining()));
@@ -682,29 +730,41 @@ function openShiftEndModal(
     <div class="modal-header">
       <div>
         <div class="modal-title">${
-          isFinale
-            ? '🌅 Dawn Breaks — Campaign Complete!'
-            : isMidpoint
-              ? '🛷 Midpoint Reached — Bonus Unlocked!'
-              : won
-                ? '✨ Shift Cleared!'
-                : failReason
-                  ? failReason.includes('Snownado')
-                    ? '🌪️ Swept Away by Snownado!'
-                    : '☠️ Defeated by Frost Monsters!'
-                  : '❄️ Snowed In!'
+          isDaily && won
+            ? '📅 Daily Blizzard Conquered!'
+            : isFinale
+              ? '🌅 Dawn Breaks — All 16 Levels Cleared!'
+              : isAct1End
+                ? '🛷 Act I Complete — Bobsled Bonus!'
+                : isAct2End
+                  ? '🧨 Act II Complete — Avalanche Blaster!'
+                  : isAct3End
+                    ? '🚂 Act III Complete — Blizzard Express!'
+                    : won
+                      ? '✨ Shift Cleared!'
+                      : failReason
+                        ? failReason.includes('Snownado')
+                          ? '🌪️ Swept Away by Snownado!'
+                          : '☠️ Defeated by Frost Monsters!'
+                        : '❄️ Snowed In!'
         }</div>
         <div class="modal-sub">
           ${
-            isFinale
-              ? `You survived the Whiteout Finale with <strong>${score.toLocaleString()}</strong> Warmth Points! Ready to board the bush plane for the grand flight, alpine ski descent & hot cocoa?`
-              : isMidpoint
-                ? `Halfway through the storm with <strong>${score.toLocaleString()}</strong> Warmth Points! Jump into the first-person <strong>Bobsled Chute & Campfire</strong> bonus run!`
-                : won
-                  ? `You kept <strong>${level.name}</strong> clear through the storm with <strong>${score.toLocaleString()}</strong> Warmth Points.`
-                  : failReason
-                    ? failReason
-                    : `The snowdrifts overwhelmed <strong>${level.name}</strong>. Use Salt + Heater for explosive Steam Blasts, and keep clearing to spark Sunbreak Fever!`
+            isDaily && won
+              ? `You crushed today's Daily Blizzard with <strong>${score.toLocaleString()}</strong> Warmth — earning <strong>DOUBLE Village Bank Warmth</strong>!`
+              : isFinale
+                ? `You survived the Whiteout Dawn Finale with <strong>${score.toLocaleString()}</strong> Warmth! Board the bush plane for the grand flight, alpine ski descent & hot cocoa!`
+                : isAct1End
+                  ? `Act I conquered with <strong>${score.toLocaleString()}</strong> Warmth! Jump into the <strong>Bobsled Chute & Campfire</strong> run!`
+                  : isAct2End
+                    ? `Act II conquered with <strong>${score.toLocaleString()}</strong> Warmth! Grab the detonator for <strong>Dynamite Avalanche Blaster</strong>!`
+                    : isAct3End
+                      ? `Act III conquered with <strong>${score.toLocaleString()}</strong> Warmth! All aboard the speeding <strong>Blizzard Train Express</strong>!`
+                      : won
+                        ? `You kept <strong>${level.name}</strong> clear through the storm with <strong>${score.toLocaleString()}</strong> Warmth Points.`
+                        : failReason
+                          ? failReason
+                          : `The snowdrifts overwhelmed <strong>${level.name}</strong>. Use Salt + Heater for explosive Steam Blasts, Ice Pick (4) to shatter ice, and Cocoa Flares (F) for warmth!`
           }
         </div>
         ${soCloseHtml}
@@ -715,13 +775,17 @@ function openShiftEndModal(
       <button id="end-levels" class="btn-secondary">All Levels</button>
       <button id="end-retry" class="${won ? 'btn-secondary' : 'btn-primary'}">${won ? 'Replay' : '⚡ Instant Retry'}</button>
       ${
-        isMidpoint
-          ? '<button id="end-next" class="btn-secondary">Skip to Level 5</button><button id="end-bonus-bobsled" class="btn-primary">🛷 Play Bobsled Bonus!</button>'
-          : isFinale
-            ? '<button id="end-bonus-finale" class="btn-primary">✈️ Play Plane & Ski Finale!</button>'
-            : won && hasNext
-              ? '<button id="end-next" class="btn-primary">Next Shift →</button>'
-              : ''
+        isAct1End
+          ? '<button id="end-next" class="btn-secondary">Skip to Act II</button><button id="end-bonus-bobsled" class="btn-primary">🛷 Play Bobsled Bonus!</button>'
+          : isAct2End
+            ? '<button id="end-next" class="btn-secondary">Skip to Act III</button><button id="end-bonus-avalanche" class="btn-primary">🧨 Play Avalanche Blaster!</button>'
+            : isAct3End
+              ? '<button id="end-next" class="btn-secondary">Skip to Act IV</button><button id="end-bonus-train" class="btn-primary">🚂 Play Blizzard Express!</button>'
+              : isFinale
+                ? '<button id="end-bonus-finale" class="btn-primary">✈️ Play Plane & Ski Finale!</button>'
+                : won && hasNext
+                  ? '<button id="end-next" class="btn-primary">Next Shift →</button>'
+                  : ''
       }
     </div>
   `;
@@ -729,7 +793,8 @@ function openShiftEndModal(
   modalCard.querySelector('#end-levels')?.addEventListener('click', openLevelSelect);
   modalCard.querySelector('#end-retry')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
-    engine.loadLevel(engine.levelIndex, false);
+    if (isDaily) engine.startDailyBlizzard();
+    else engine.loadLevel(engine.levelIndex, false);
   });
   modalCard.querySelector('#end-next')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
@@ -738,6 +803,14 @@ function openShiftEndModal(
   modalCard.querySelector('#end-bonus-bobsled')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
     engine.startBonus('bobsled');
+  });
+  modalCard.querySelector('#end-bonus-avalanche')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('avalanche');
+  });
+  modalCard.querySelector('#end-bonus-train')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    engine.startBonus('train');
   });
   modalCard.querySelector('#end-bonus-finale')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
@@ -779,7 +852,7 @@ btnBonusExit.addEventListener('click', () => {
 
 btnBonusReplay.addEventListener('click', () => {
   engine.audio.unlockFromGesture();
-  engine.activeBonus?.reset();
+  engine.resetActiveBonus();
 });
 
 btnBonusAction.addEventListener('click', () => {
@@ -794,7 +867,7 @@ btnBonusAction.addEventListener('click', () => {
 
 btnBonusAgain.addEventListener('click', () => {
   engine.audio.unlockFromGesture();
-  engine.activeBonus?.reset();
+  engine.resetActiveBonus();
 });
 
 function syncPedals(): void {
@@ -839,11 +912,15 @@ btnBonusContinue.addEventListener('click', () => {
   engine.audio.unlockFromGesture();
   const bonusId = engine.activeBonus?.id;
   if (bonusId === 'bobsled') {
-    engine.exitBonus(4); // Continue to Level 5 (index 4)!
-  } else if (bonusId === 'cave') {
-    engine.exitBonus(); // Return directly to your Snowdrift level!
+    engine.exitBonus(4); // Continue to Act II (Level 5)!
+  } else if (bonusId === 'avalanche') {
+    engine.exitBonus(8); // Continue to Act III (Level 9)!
+  } else if (bonusId === 'train') {
+    engine.exitBonus(12); // Continue to Act IV (Level 13)!
+  } else if (bonusId === 'finale') {
+    engine.exitBonus(0);
   } else {
-    engine.exitBonus(0); // Return to Snowdrift!
+    engine.exitBonus(); // Return directly to your Snowdrift level!
   }
 });
 

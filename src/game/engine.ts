@@ -8,7 +8,7 @@ import type {
   ToolId,
   VillageUpgradeId,
 } from './types';
-import { LEVELS } from './levels';
+import { createDailyBlizzardLevel, getTodayDateKey, LEVELS } from './levels';
 import { VILLAGE_UPGRADES } from './village';
 import { SnowWorld } from './snow';
 import { WeatherSystem } from './weather';
@@ -21,6 +21,10 @@ import type { BonusGame, BonusHudInfo, BonusId } from './bonus/bonusTypes';
 import { BobsledBonusGame } from './bonus/bobsledBonus';
 import { FinaleBonusGame } from './bonus/finaleBonus';
 import { SecretDriveBonusGame } from './bonus/secretDriveBonus';
+import { AvalancheBonusGame } from './bonus/avalancheBonus';
+import { TrainBonusGame } from './bonus/trainBonus';
+import { SiegeBonusGame } from './bonus/siegeBonus';
+import { IcebreakerBonusGame } from './bonus/icebreakerBonus';
 
 export interface ProgressData {
   completedLevels: number[];
@@ -30,6 +34,7 @@ export interface ProgressData {
   bankWarmth: number;
   upgrades: VillageUpgradeId[];
   snowglobes: string[];
+  dailyBestScores: Record<string, number>;
 }
 
 const STORAGE_KEY = 'snowdrift_progress_v1';
@@ -69,7 +74,13 @@ export class GameEngine {
   private bobsledBonus = new BobsledBonusGame();
   private finaleBonus = new FinaleBonusGame();
   private secretDriveBonus = new SecretDriveBonusGame();
+  private avalancheBonus = new AvalancheBonusGame();
+  private trainBonus = new TrainBonusGame();
+  private siegeBonus = new SiegeBonusGame();
+  private icebreakerBonus = new IcebreakerBonusGame();
   activeBonus: BonusGame | null = null;
+  private bonusRewarded = false;
+  private customLevel: LevelDef | null = null;
 
   levelIndex = 0;
   zenMode = false;
@@ -145,6 +156,7 @@ export class GameEngine {
     bankWarmth: 0,
     upgrades: [],
     snowglobes: [],
+    dailyBestScores: {},
   };
 
   pointer: PointerState = {
@@ -175,7 +187,11 @@ export class GameEngine {
   }
 
   get currentLevel(): LevelDef {
-    return LEVELS[this.levelIndex] ?? LEVELS[0];
+    return this.customLevel ?? LEVELS[this.levelIndex] ?? LEVELS[0];
+  }
+
+  get isDailyChallenge(): boolean {
+    return this.customLevel !== null;
   }
 
   getTimeRemaining(): number {
@@ -325,16 +341,33 @@ export class GameEngine {
   startBonus(id: BonusId): void {
     this.paused = false;
     this.ended = false;
-    this.activeBonus =
-      id === 'bobsled'
-        ? this.bobsledBonus
-        : id === 'cave'
-          ? this.secretDriveBonus
-          : this.finaleBonus;
+    this.bonusRewarded = false;
+    const map: Record<BonusId, BonusGame> = {
+      bobsled: this.bobsledBonus,
+      finale: this.finaleBonus,
+      cave: this.secretDriveBonus,
+      avalanche: this.avalancheBonus,
+      train: this.trainBonus,
+      siege: this.siegeBonus,
+      icebreaker: this.icebreakerBonus,
+    };
+    this.activeBonus = map[id];
     this.activeBonus.reset();
     this.canvas.classList.add('bonus-cursor');
     this.audio.playWhoosh();
     this.callbacks.onBonusHudUpdate(this.activeBonus.getHudInfo());
+  }
+
+  resetActiveBonus(): void {
+    if (!this.activeBonus) return;
+    this.bonusRewarded = false;
+    this.activeBonus.reset();
+  }
+
+  startDailyBlizzard(): void {
+    this.customLevel = createDailyBlizzardLevel();
+    this.zenMode = false;
+    this.loadLevelInternal(true);
   }
 
   setDrivePedals(gas: boolean, brake: boolean): void {
@@ -358,11 +391,16 @@ export class GameEngine {
   }
 
   loadLevel(index: number, showToast = true): void {
+    this.customLevel = null;
+    this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
+    this.loadLevelInternal(showToast);
+  }
+
+  private loadLevelInternal(showToast = true): void {
     this.activeBonus = null;
     this.canvas.classList.remove('bonus-cursor');
     this.callbacks.onBonusHudUpdate(null);
 
-    this.levelIndex = Math.max(0, Math.min(LEVELS.length - 1, index));
     const level = this.currentLevel;
 
     this.ended = false;
@@ -531,7 +569,22 @@ export class GameEngine {
 
       if (this.elapsed - this.lastHudPush > 0.08) {
         this.lastHudPush = this.elapsed;
-        this.callbacks.onBonusHudUpdate(this.activeBonus.getHudInfo());
+        const info = this.activeBonus.getHudInfo();
+        if (info.finished && !info.failed && !this.bonusRewarded) {
+          this.bonusRewarded = true;
+          this.progress.bankWarmth += Math.round(info.score * 0.5);
+          const globeMap: Partial<Record<BonusId, string>> = {
+            avalanche: 'dynamite_ace',
+            train: 'train_conductor',
+            siege: 'fort_defender',
+            icebreaker: 'arctic_captain',
+            cave: 'secret_cabin',
+          };
+          const gid = globeMap[this.activeBonus.id];
+          if (gid) this.unlockSnowglobe(gid);
+          this.saveProgress();
+        }
+        this.callbacks.onBonusHudUpdate(info);
       }
       return;
     }
@@ -1092,8 +1145,19 @@ export class GameEngine {
             this.paused = true;
             const summary = this.buildShiftSummary();
             this.bankNewScore();
-            if (level.id === 1) this.unlockSnowglobe('quiet_window');
-            this.recordWin(level.id, this.score, summary.stars);
+            if (this.customLevel) {
+              // Daily Blizzard Challenge grants 2x Village Bank Warmth & saves daily high score!
+              this.progress.bankWarmth += Math.round(this.score);
+              const today = getTodayDateKey();
+              const prevDaily = this.progress.dailyBestScores[today] ?? 0;
+              if (this.score > prevDaily) {
+                this.progress.dailyBestScores[today] = Math.round(this.score);
+              }
+              this.saveProgress();
+            } else {
+              if (level.id === 1) this.unlockSnowglobe('quiet_window');
+              this.recordWin(level.id, this.score, summary.stars);
+            }
             this.audio.playChime(1.25);
             this.callbacks.onShiftEnd(true, level, this.score, undefined, summary);
           }
@@ -1397,7 +1461,7 @@ export class GameEngine {
       }
 
       if (this.activeBonus) {
-        if (k === 'r') this.activeBonus.reset();
+        if (k === 'r') this.resetActiveBonus();
         return;
       }
 
@@ -1437,6 +1501,7 @@ export class GameEngine {
         bankWarmth: typeof parsed.bankWarmth === 'number' ? parsed.bankWarmth : 0,
         upgrades: Array.isArray(parsed.upgrades) ? parsed.upgrades : [],
         snowglobes: Array.isArray(parsed.snowglobes) ? parsed.snowglobes : [],
+        dailyBestScores: parsed.dailyBestScores ?? {},
       };
     } catch {
       // ignore

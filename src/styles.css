@@ -1091,11 +1091,29 @@ body,
   gap: 10px;
 }
 
+.daily-card {
+  width: 100%;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.24), rgba(56, 189, 248, 0.2));
+  border: 1.5px solid rgba(253, 224, 71, 0.72);
+  border-radius: 14px;
+  padding: 12px 15px;
+  text-align: left;
+  color: var(--text-main);
+  cursor: pointer;
+  margin-bottom: 6px;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.daily-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px rgba(245, 158, 11, 0.28);
+}
+
 .bonus-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 10px;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 10px;
   margin-bottom: 6px;
 }
 
