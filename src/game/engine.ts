@@ -105,6 +105,7 @@ export class GameEngine {
   private broomFinishActive = false;
   private broomFinishProgress = 0;
   private broomNudgeCooldown = 0;
+  private blueSnowNudgeCooldown = 0;
   private activeCanvasPointerId: number | null = null;
   private shakeMag = 0;
 
@@ -421,6 +422,7 @@ export class GameEngine {
     this.broomFinishActive = false;
     this.broomFinishProgress = 0;
     this.broomNudgeCooldown = 0;
+    this.blueSnowNudgeCooldown = 0;
     this.shakeMag = 0;
     this.popups = [];
     this.blastRings = [];
@@ -453,7 +455,8 @@ export class GameEngine {
     this.weather.reset(level);
     this.world.clearParticles();
     this.world.buildLedges(level.ledges, this.world.width, this.world.height, false);
-    this.world.seedInitialDrift(15, level.heavyRatio, level.initialIcePatches);
+    const bluePatches = level.unlockedTools.includes('blower') ? 2 : 0;
+    this.world.seedInitialDrift(15, level.heavyRatio, level.initialIcePatches, bluePatches);
     this.entities.resetForLevel(level, this.world);
 
     if (showToast && level.unlockMessage) {
@@ -619,6 +622,7 @@ export class GameEngine {
     if (this.avalancheCooldown > 0) this.avalancheCooldown = Math.max(0, this.avalancheCooldown - dt);
     if (this.frostBowTimer > 0) this.frostBowTimer = Math.max(0, this.frostBowTimer - dt);
     if (this.clutchCooldown > 0) this.clutchCooldown = Math.max(0, this.clutchCooldown - dt);
+    if (this.blueSnowNudgeCooldown > 0) this.blueSnowNudgeCooldown = Math.max(0, this.blueSnowNudgeCooldown - dt);
 
     // Sunbreak Fever Mode timer (7s of golden wide-tool 2x bliss!)
     const feverActive = this.feverTimer > 0;
@@ -697,6 +701,11 @@ export class GameEngine {
         },
       }
     );
+
+    if (toolRes.blueSnowBlocked && this.blueSnowNudgeCooldown <= 0) {
+      this.blueSnowNudgeCooldown = 3.2;
+      this.callbacks.onToast('💨 Ultra-light Blue Snow! Only the AIR BLOWER (5) can blow it away!');
+    }
 
     const hearthMult = this.hasUpgrade('bakery_hearth') ? 1.15 : 1.0;
 
@@ -794,7 +803,11 @@ export class GameEngine {
 
     if (entRes.snownadoSpawned) {
       this.audio.playWhoosh();
-      this.callbacks.onToast('🌪️ SNOWNADO descending from the top roofs — DODGE IT!');
+      this.callbacks.onToast('🌪️ SNOWNADO descending from the top roofs — watch out for violent jerks!');
+    }
+    if (entRes.snownadoJerked) {
+      this.audio.playWhoosh();
+      this.shakeMag = Math.max(this.shakeMag, 3.6);
     }
 
     if (entRes.snowmanSecretPos) {
@@ -851,13 +864,26 @@ export class GameEngine {
       }
     }
 
-    if (entRes.secretCaveEntered) {
-      this.unlockSnowglobe('secret_cabin');
-      this.awardLevelSecret(this.entities.secretCave.x, this.entities.secretCave.y - 36, 'Secret Alpine Cave');
+    if (entRes.secretPortalEntered) {
+      const portalKind = entRes.secretPortalEntered;
       this.bankNewScore();
       this.audio.playChime(1.35);
-      this.callbacks.onToast('🕳️ Secret Cave opened with your Broom! Entering the winding country road...');
-      this.startBonus('cave');
+      if (portalKind === 'icebreaker') {
+        this.unlockSnowglobe('arctic_captain');
+        this.awardLevelSecret(this.entities.secretCave.x, this.entities.secretCave.y - 36, 'Frozen Harbor Portal');
+        this.callbacks.onToast('🚢 Ice Portal cracked! Boarding the Frozen Harbor Ice-Breaker...');
+        this.startBonus('icebreaker');
+      } else if (portalKind === 'siege') {
+        this.unlockSnowglobe('fort_defender');
+        this.awardLevelSecret(this.entities.secretCave.x, this.entities.secretCave.y - 36, 'Buried Snowball Fort');
+        this.callbacks.onToast('🏰 Snowball Fort uncovered! Defend the battlements!');
+        this.startBonus('siege');
+      } else {
+        this.unlockSnowglobe('secret_cabin');
+        this.awardLevelSecret(this.entities.secretCave.x, this.entities.secretCave.y - 36, 'Secret Alpine Cave');
+        this.callbacks.onToast('🕳️ Secret Cave opened with your Broom! Entering the winding country road...');
+        this.startBonus('cave');
+      }
       return;
     }
 

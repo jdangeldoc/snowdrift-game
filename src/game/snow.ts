@@ -66,6 +66,7 @@ export class SnowWorld {
 
       const powder = new Float32Array(cols);
       const packed = new Float32Array(cols);
+      const blueSnow = new Float32Array(cols);
       const ice = new Float32Array(cols);
       const wetness = new Float32Array(cols);
       const wetSheen = new Float32Array(cols);
@@ -77,6 +78,7 @@ export class SnowWorld {
           const srcIdx = Math.min(old.cols - 1, Math.floor((i / cols) * old.cols));
           powder[i] = old.powder[srcIdx];
           packed[i] = old.packed[srcIdx];
+          blueSnow[i] = old.blueSnow[srcIdx];
           ice[i] = old.ice[srcIdx];
           wetness[i] = old.wetness[srcIdx];
           wetSheen[i] = old.wetSheen[srcIdx];
@@ -94,6 +96,7 @@ export class SnowWorld {
         baseY,
         powder,
         packed,
+        blueSnow,
         ice,
         wetness,
         wetSheen,
@@ -111,7 +114,7 @@ export class SnowWorld {
   }
 
   getTotalDepth(ledge: LedgeState, col: number): number {
-    return ledge.powder[col] + ledge.packed[col] + ledge.ice[col];
+    return ledge.powder[col] + ledge.packed[col] + ledge.blueSnow[col] + ledge.ice[col];
   }
 
   /** World screen Y of the very top of snow/ice at column `col` */
@@ -119,7 +122,7 @@ export class SnowWorld {
     return ledge.baseY[col] - this.getTotalDepth(ledge, col);
   }
 
-  seedInitialDrift(amount = 15, heavyRatio = 0, icePatches = 0): void {
+  seedInitialDrift(amount = 15, heavyRatio = 0, icePatches = 0, blueSnowPatches = 0): void {
     for (const ledge of this.ledges) {
       for (let i = 0; i < ledge.cols; i++) {
         const t = i / (ledge.cols - 1);
@@ -136,6 +139,16 @@ export class SnowWorld {
         for (let i = Math.max(2, center - halfW); i < Math.min(ledge.cols - 2, center + halfW); i++) {
           const edge = 1 - Math.abs(i - center) / halfW;
           ledge.ice[i] = Math.max(ledge.ice[i], 6.5 + edge * 6.0);
+        }
+      }
+
+      // Ultra-light airy pale-blue snow patches (ONLY the Air Blower can blow them!)
+      for (let b = 0; b < blueSnowPatches; b++) {
+        const center = Math.floor(ledge.cols * (0.24 + ((b + 0.35) / Math.max(1, blueSnowPatches)) * 0.54));
+        const halfW = Math.max(7, Math.floor(ledge.cols * 0.095));
+        for (let i = Math.max(2, center - halfW); i < Math.min(ledge.cols - 2, center + halfW); i++) {
+          const edge = 1 - Math.abs(i - center) / halfW;
+          ledge.blueSnow[i] = Math.max(ledge.blueSnow[i], 7.0 + edge * 8.5);
         }
       }
 
@@ -197,6 +210,17 @@ export class SnowWorld {
       } else {
         ledge.powder[idx] += add;
       }
+    }
+  }
+
+  depositBlueSnow(ledge: LedgeState, col: number, amount: number): void {
+    const weights = [0.14, 0.22, 0.28, 0.22, 0.14];
+    const maxCap = ledge.config.maxDepth * 1.45;
+    for (let o = -2; o <= 2; o++) {
+      const idx = col + o;
+      if (idx < 0 || idx >= ledge.cols) continue;
+      if (this.getTotalDepth(ledge, idx) >= maxCap) continue;
+      ledge.blueSnow[idx] += amount * weights[o + 2];
     }
   }
 
@@ -309,7 +333,7 @@ export class SnowWorld {
     const windShift = windX * dt * 0.011;
 
     for (const ledge of this.ledges) {
-      const { cols, baseY, powder, packed, ice, wetness, wetSheen, salt } = ledge;
+      const { cols, baseY, powder, packed, blueSnow, ice, wetness, wetSheen, salt } = ledge;
       if (ledge.clearFlash > 0) {
         ledge.clearFlash = Math.max(0, ledge.clearFlash - dt * 1.6);
       }
@@ -393,6 +417,7 @@ export class SnowWorld {
 
       // Pass 3: Active rock-salt melts MORE ice + a little snow!
       let totalSnow = 0;
+      let totalBlue = 0;
       for (let i = 0; i < cols; i++) {
         if (salt[i] > 0.02) {
           const power = 0.75 + salt[i] * 1.65;
@@ -452,14 +477,17 @@ export class SnowWorld {
           powder[i] -= compact;
           packed[i] += compact;
         }
-        totalSnow += powder[i] + packed[i] + ice[i];
+        totalSnow += powder[i] + packed[i] + blueSnow[i] + ice[i];
+        totalBlue += blueSnow[i];
       }
 
       // 92% COMPLETION SNAP (Zeigarnik Closure): when remaining snow drops below 8%, vaporize final wisps in a golden wave!
+      // Ultra-light blue snow requires the Air Blower (only snaps once blue snow is nearly gone too!)
       const avgDepth = totalSnow / cols;
+      const avgBlue = totalBlue / cols;
       const snapThreshold = Math.max(2.6, ledge.config.maxDepth * 0.08);
       const rearmThreshold = Math.max(7.2, ledge.config.maxDepth * 0.16);
-      if (avgDepth < snapThreshold && !ledge.wasClear) {
+      if (avgDepth < snapThreshold && avgBlue < 0.8 && !ledge.wasClear) {
         ledge.wasClear = true;
         ledge.clearFlash = 1;
         newlyCleared++;
@@ -467,6 +495,7 @@ export class SnowWorld {
         for (let i = 0; i < cols; i++) {
           powder[i] = 0;
           packed[i] = 0;
+          blueSnow[i] = 0;
           ice[i] = 0;
         }
         const midX = ledge.x + ledge.width * 0.5;
@@ -508,9 +537,9 @@ export class SnowWorld {
 
       const prevY = p.y;
 
-      if (p.kind === 'snow' || p.kind === 'heavy_snow') {
-        p.wobblePhase += dt * (p.kind === 'heavy_snow' ? 1.5 : 2.3);
-        const drift = Math.sin(p.wobblePhase) * (p.kind === 'heavy_snow' ? 10 : 20);
+      if (p.kind === 'snow' || p.kind === 'heavy_snow' || p.kind === 'blue_snow') {
+        p.wobblePhase += dt * (p.kind === 'blue_snow' ? 3.8 : p.kind === 'heavy_snow' ? 1.5 : 2.3);
+        const drift = Math.sin(p.wobblePhase) * (p.kind === 'blue_snow' ? 34 : p.kind === 'heavy_snow' ? 10 : 20);
         p.vx += ((windX * p.windFactor + drift) - p.vx) * Math.min(1, dt * 3.5);
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -538,7 +567,7 @@ export class SnowWorld {
         }
       }
 
-      if (p.kind === 'snow' || p.kind === 'heavy_snow' || p.kind === 'sleet') {
+      if (p.kind === 'snow' || p.kind === 'heavy_snow' || p.kind === 'blue_snow' || p.kind === 'sleet') {
         if (p.x < -50) p.x = this.width + 45;
         if (p.x > this.width + 50) p.x = -45;
       }
@@ -547,6 +576,7 @@ export class SnowWorld {
         p.vy > 0 &&
         (p.kind === 'snow' ||
           p.kind === 'heavy_snow' ||
+          p.kind === 'blue_snow' ||
           p.kind === 'sleet' ||
           p.kind === 'spray' ||
           p.kind === 'clump' ||
@@ -558,7 +588,11 @@ export class SnowWorld {
             const col = Math.min(ledge.cols - 1, Math.max(0, Math.floor((p.x - ledge.x) / ledge.colWidth)));
             const surfaceY = this.getSnowTopY(ledge, col);
             if (prevY <= surfaceY + 14 && p.y >= surfaceY) {
-              if (p.kind === 'snow' || p.kind === 'heavy_snow') {
+              if (p.kind === 'blue_snow') {
+                if (p.mass > 0) {
+                  this.depositBlueSnow(ledge, col, p.mass);
+                }
+              } else if (p.kind === 'snow' || p.kind === 'heavy_snow') {
                 if (p.mass > 0) {
                   this.depositSnow(ledge, col, p.mass, p.kind === 'heavy_snow' || Math.random() < heavyRatio);
                 }
@@ -632,7 +666,7 @@ export class SnowWorld {
     for (const ledge of this.ledges) {
       let colSum = 0;
       for (let i = 0; i < ledge.cols; i++) {
-        colSum += ledge.powder[i] + ledge.packed[i] * 1.15 + ledge.ice[i] * 1.75;
+        colSum += ledge.powder[i] + ledge.packed[i] * 1.15 + ledge.blueSnow[i] * 1.1 + ledge.ice[i] * 1.75;
         totalIce += ledge.ice[i];
       }
       totalCols += ledge.cols;

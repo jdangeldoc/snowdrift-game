@@ -84,32 +84,39 @@ export class WeatherSystem {
     }
 
     // Spawn falling snow — dramatically distinct across levels and blizzards!
+    // Level 4+ (where Air Blower is unlocked!) also spawns ultra-light airy pale-blue snow!
+    const hasBlower = level.unlockedTools.includes('blower');
     this.effectiveRate = level.snowRate * rateScale * (1 + this.blizzardIntensity * 1.15);
     this.snowAccumulator += this.effectiveRate * dt;
     while (this.snowAccumulator >= 1) {
       this.snowAccumulator -= 1;
       const isBgFlake = Math.random() < 0.16;
-      const isHeavy = !isBgFlake && Math.random() < level.heavyRatio;
+      const isBlueSnow = !isBgFlake && hasBlower && Math.random() < 0.2;
+      const isHeavy = !isBgFlake && !isBlueSnow && Math.random() < level.heavyRatio;
       const size = isBgFlake
         ? 1.5 + Math.random() * 1.2
-        : isHeavy
-          ? 3.4 + Math.random() * 2.8
-          : 2.2 + Math.random() * 2.4;
+        : isBlueSnow
+          ? 2.8 + Math.random() * 2.2
+          : isHeavy
+            ? 3.4 + Math.random() * 2.8
+            : 2.2 + Math.random() * 2.4;
       const speedY = isBgFlake
         ? 44 + Math.random() * 28
-        : (isHeavy ? 95 : 64) + Math.random() * 60 + this.blizzardIntensity * 55;
-      const mass = isBgFlake ? 0 : level.flakeMass * (isHeavy ? 1.45 : 1.0);
+        : isBlueSnow
+          ? 42 + Math.random() * 34 + this.blizzardIntensity * 30
+          : (isHeavy ? 95 : 64) + Math.random() * 60 + this.blizzardIntensity * 55;
+      const mass = isBgFlake ? 0 : isBlueSnow ? level.flakeMass * 0.95 : level.flakeMass * (isHeavy ? 1.45 : 1.0);
 
       world.spawnParticle(
         Math.random() * (world.width + 100) - 50,
         -10 - Math.random() * 18,
-        this.windX * 0.68,
+        this.windX * (isBlueSnow ? 0.92 : 0.68),
         speedY,
         size,
-        isHeavy ? 'heavy_snow' : 'snow',
+        isBlueSnow ? 'blue_snow' : isHeavy ? 'heavy_snow' : 'snow',
         18,
         mass,
-        isHeavy ? 0.65 : 0.9 + Math.random() * 0.35
+        isBlueSnow ? 1.35 : isHeavy ? 0.65 : 0.9 + Math.random() * 0.35
       );
     }
 

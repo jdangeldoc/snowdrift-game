@@ -48,8 +48,8 @@ export const TOOLS: ToolDef[] = [
     sprite: './sprites/tool_blower.png',
     key: '5',
     unlockLevel: 4,
-    description: 'Blasts SNOW sideways & off high roofs for Roof Avalanches! Blocked by ice.',
-    radius: 74,
+    description: 'Stronger! ONLY tool that blows ultra-light Blue Snow + blasts regular snow & Roof Avalanches!',
+    radius: 82,
     color: '#7dd3fc',
   },
   {
@@ -94,6 +94,7 @@ export interface ToolAvailability {
 export interface ToolStepResult {
   snowRemoved: number;
   iceHit: boolean;
+  blueSnowBlocked: boolean;
   iceShattered: number;
   iceMelted: number;
   saltSprinkled: boolean;
@@ -118,6 +119,7 @@ export function applyTool(
   const result: ToolStepResult = {
     snowRemoved: 0,
     iceHit: false,
+    blueSnowBlocked: false,
     iceShattered: 0,
     iceMelted: 0,
     saltSprinkled: false,
@@ -257,6 +259,25 @@ export function applyTool(
 
         const falloff = Math.pow(1 - dist / effRadius, 0.65);
 
+        // Ultra-light Pale-Blue Snow: ONLY the Air Blower (5) can blow it away!
+        if (toolId !== 'blower' && ledge.blueSnow[i] > 0.5) {
+          result.blueSnowBlocked = true;
+          if (Math.random() < 0.14 / steps) {
+            // Feather-light blue puff swirls gently right back down — needs the Blower!
+            world.spawnParticle(
+              cx,
+              surfaceY - 2,
+              (Math.random() - 0.5) * 65,
+              -30 - Math.random() * 40,
+              2.6,
+              'blue_snow',
+              0.42,
+              0,
+              1.1
+            );
+          }
+        }
+
         if (toolId === 'rake') {
           if (ledge.ice[i] > 0.6) {
             result.iceHit = true;
@@ -394,22 +415,25 @@ export function applyTool(
           const twinMult = availability.upgrades?.twinBlower ? 1.25 : 1.0;
           const pushCols = dirX * 3;
           const targetIdx = i + pushCols;
-          const shiftPowder = Math.min(ledge.powder[i], 70 * stepDt * falloff * boost * twinMult);
-          const liftPacked = Math.min(ledge.packed[i], 22 * stepDt * falloff * boost * twinMult);
+          // Stronger Blower! Effortlessly blasts ultra-light Blue Snow AND pushes more regular/packed snow!
+          const blowBlue = Math.min(ledge.blueSnow[i], 160 * stepDt * falloff * boost * twinMult);
+          const shiftPowder = Math.min(ledge.powder[i], 94 * stepDt * falloff * boost * twinMult);
+          const liftPacked = Math.min(ledge.packed[i], 34 * stepDt * falloff * boost * twinMult);
+          ledge.blueSnow[i] -= blowBlue;
           ledge.powder[i] -= shiftPowder;
           ledge.packed[i] -= liftPacked;
 
           if (targetIdx >= 0 && targetIdx < ledge.cols) {
-            ledge.powder[targetIdx] += shiftPowder * 0.4;
-            result.snowRemoved += shiftPowder * 0.6 + liftPacked;
+            ledge.powder[targetIdx] += shiftPowder * 0.35;
+            result.snowRemoved += blowBlue + shiftPowder * 0.65 + liftPacked;
           } else {
-            result.snowRemoved += shiftPowder + liftPacked;
+            result.snowRemoved += blowBlue + shiftPowder + liftPacked;
             // TOOL ALCHEMY #2: Blowing snow off an elevated roof edge launches a CONTROLLED ROOF AVALANCHE!
-            const avThreshold = availability.upgrades?.twinBlower ? 0.35 : 0.62;
+            const avThreshold = availability.upgrades?.twinBlower ? 0.32 : 0.55;
             if (
               !result.avalancheLaunch &&
               ledge.y < world.height * 0.72 &&
-              shiftPowder + liftPacked > avThreshold
+              blowBlue + shiftPowder + liftPacked > avThreshold
             ) {
               result.avalancheLaunch = {
                 x: dirX > 0 ? ledge.x + ledge.width + 6 : ledge.x - 6,
@@ -419,17 +443,17 @@ export function applyTool(
             }
           }
 
-          if (shiftPowder + liftPacked > 0.12 && Math.random() < 0.5) {
+          if (blowBlue + shiftPowder + liftPacked > 0.1 && Math.random() < 0.56) {
             world.spawnParticle(
               cx,
               surfaceY + 1,
-              dirX * (230 + Math.random() * 190) + pointer.vx * 0.3,
-              -95 - Math.random() * 115,
-              2.2 + Math.random() * 2.2,
-              'spray',
-              1.15 + Math.random() * 0.45,
-              0.25,
-              0.95
+              dirX * (280 + Math.random() * 220) + pointer.vx * 0.35,
+              -105 - Math.random() * 125,
+              2.4 + Math.random() * 2.4,
+              blowBlue > 0.05 ? 'blue_snow' : 'spray',
+              1.05 + Math.random() * 0.45,
+              blowBlue > 0.05 ? 0 : 0.22,
+              1.1
             );
           }
         } else if (toolId === 'thermal') {
@@ -510,8 +534,8 @@ export function applyTool(
       dmg = (m.kind === 'wraith' || m.kind === 'yeti' ? 12 : 6.5) * dt * 5;
       pushX = dirX * 210;
     } else if (toolId === 'blower') {
-      dmg = m.kind === 'gremlin' || m.kind === 'elemental' ? 6.5 * dt * 5 : 2.4 * dt * 4;
-      pushX = dirX * 420;
+      dmg = m.kind === 'gremlin' || m.kind === 'elemental' ? 7.8 * dt * 5 : 3.0 * dt * 4;
+      pushX = dirX * 485;
     } else if (toolId === 'thermal') {
       dmg = 22 * dt * 5; // Stronger fire melts monsters fast!
       pushX = dirX * 185;

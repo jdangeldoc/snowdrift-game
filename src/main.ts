@@ -678,6 +678,8 @@ function openLevelSelect(): void {
   });
 }
 
+let bonusAdvanceNextIdx: number | null = null;
+
 function openShiftEndModal(
   won: boolean,
   level: LevelDef,
@@ -689,7 +691,9 @@ function openShiftEndModal(
   const isDaily = level.id === 99;
   const hasNext = !isDaily && engine.levelIndex < LEVELS.length - 1;
   const isAct1End = won && level.id === 4;
+  const isHarborStage = won && level.id === 7;
   const isAct2End = won && level.id === 8;
+  const isSiegeStage = won && level.id === 10;
   const isAct3End = won && level.id === 12;
   const isFinale = won && level.id === 16;
 
@@ -736,12 +740,16 @@ function openShiftEndModal(
               ? '🌅 Dawn Breaks — All 16 Levels Cleared!'
               : isAct1End
                 ? '🛷 Act I Complete — Bobsled Bonus!'
-                : isAct2End
-                  ? '🧨 Act II Complete — Avalanche Blaster!'
-                  : isAct3End
-                    ? '🚂 Act III Complete — Blizzard Express!'
-                    : won
-                      ? '✨ Shift Cleared!'
+                : isHarborStage
+                  ? '🚢 Ice Harbor Cleared — Harbor Ice-Breaker!'
+                  : isAct2End
+                    ? '🧨 Act II Complete — Avalanche Blaster!'
+                    : isSiegeStage
+                      ? '🏰 Slopes Cleared — Snowball Fort Siege!'
+                      : isAct3End
+                        ? '🚂 Act III Complete — Blizzard Express!'
+                        : won
+                          ? '✨ Shift Cleared!'
                       : failReason
                         ? failReason.includes('Snownado')
                           ? '🌪️ Swept Away by Snownado!'
@@ -756,10 +764,14 @@ function openShiftEndModal(
                 ? `You survived the Whiteout Dawn Finale with <strong>${score.toLocaleString()}</strong> Warmth! Board the bush plane for the grand flight, alpine ski descent & hot cocoa!`
                 : isAct1End
                   ? `Act I conquered with <strong>${score.toLocaleString()}</strong> Warmth! Jump into the <strong>Bobsled Chute & Campfire</strong> run!`
-                  : isAct2End
-                    ? `Act II conquered with <strong>${score.toLocaleString()}</strong> Warmth! Grab the detonator for <strong>Dynamite Avalanche Blaster</strong>!`
-                    : isAct3End
-                      ? `Act III conquered with <strong>${score.toLocaleString()}</strong> Warmth! All aboard the speeding <strong>Blizzard Train Express</strong>!`
+                  : isHarborStage
+                    ? `Ice Harbor Pier cleared with <strong>${score.toLocaleString()}</strong> Warmth! Command the tugboat in <strong>Frozen Harbor Ice-Breaker</strong>!`
+                    : isAct2End
+                      ? `Act II conquered with <strong>${score.toLocaleString()}</strong> Warmth! Grab the detonator for <strong>Dynamite Avalanche Blaster</strong>!`
+                      : isSiegeStage
+                        ? `Timber Chalet Slopes cleared with <strong>${score.toLocaleString()}</strong> Warmth! Man the snowball launchers in <strong>Snowball Fort Siege</strong>!`
+                        : isAct3End
+                          ? `Act III conquered with <strong>${score.toLocaleString()}</strong> Warmth! All aboard the speeding <strong>Blizzard Train Express</strong>!`
                       : won
                         ? `You kept <strong>${level.name}</strong> clear through the storm with <strong>${score.toLocaleString()}</strong> Warmth Points.`
                         : failReason
@@ -777,15 +789,19 @@ function openShiftEndModal(
       ${
         isAct1End
           ? '<button id="end-next" class="btn-secondary">Skip to Act II</button><button id="end-bonus-bobsled" class="btn-primary">🛷 Play Bobsled Bonus!</button>'
-          : isAct2End
-            ? '<button id="end-next" class="btn-secondary">Skip to Act III</button><button id="end-bonus-avalanche" class="btn-primary">🧨 Play Avalanche Blaster!</button>'
-            : isAct3End
-              ? '<button id="end-next" class="btn-secondary">Skip to Act IV</button><button id="end-bonus-train" class="btn-primary">🚂 Play Blizzard Express!</button>'
-              : isFinale
-                ? '<button id="end-bonus-finale" class="btn-primary">✈️ Play Plane & Ski Finale!</button>'
-                : won && hasNext
-                  ? '<button id="end-next" class="btn-primary">Next Shift →</button>'
-                  : ''
+          : isHarborStage
+            ? '<button id="end-next" class="btn-secondary">Next Shift →</button><button id="end-bonus-icebreaker" class="btn-primary">🚢 Play Harbor Ice-Breaker!</button>'
+            : isAct2End
+              ? '<button id="end-next" class="btn-secondary">Skip to Act III</button><button id="end-bonus-avalanche" class="btn-primary">🧨 Play Avalanche Blaster!</button>'
+              : isSiegeStage
+                ? '<button id="end-next" class="btn-secondary">Next Shift →</button><button id="end-bonus-siege" class="btn-primary">🏰 Play Snowball Fort Siege!</button>'
+                : isAct3End
+                  ? '<button id="end-next" class="btn-secondary">Skip to Act IV</button><button id="end-bonus-train" class="btn-primary">🚂 Play Blizzard Express!</button>'
+                  : isFinale
+                    ? '<button id="end-bonus-finale" class="btn-primary">✈️ Play Plane & Ski Finale!</button>'
+                    : won && hasNext
+                      ? '<button id="end-next" class="btn-primary">Next Shift →</button>'
+                      : ''
       }
     </div>
   `;
@@ -802,18 +818,32 @@ function openShiftEndModal(
   });
   modalCard.querySelector('#end-bonus-bobsled')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
+    bonusAdvanceNextIdx = 4;
     engine.startBonus('bobsled');
+  });
+  modalCard.querySelector('#end-bonus-icebreaker')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    bonusAdvanceNextIdx = 7;
+    engine.startBonus('icebreaker');
   });
   modalCard.querySelector('#end-bonus-avalanche')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
+    bonusAdvanceNextIdx = 8;
     engine.startBonus('avalanche');
+  });
+  modalCard.querySelector('#end-bonus-siege')?.addEventListener('click', () => {
+    modalOverlay.classList.add('hidden');
+    bonusAdvanceNextIdx = 10;
+    engine.startBonus('siege');
   });
   modalCard.querySelector('#end-bonus-train')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
+    bonusAdvanceNextIdx = 12;
     engine.startBonus('train');
   });
   modalCard.querySelector('#end-bonus-finale')?.addEventListener('click', () => {
     modalOverlay.classList.add('hidden');
+    bonusAdvanceNextIdx = 0;
     engine.startBonus('finale');
   });
 }
@@ -911,7 +941,11 @@ btnDriveBrake.addEventListener('pointerleave', releaseBrake);
 btnBonusContinue.addEventListener('click', () => {
   engine.audio.unlockFromGesture();
   const bonusId = engine.activeBonus?.id;
-  if (bonusId === 'bobsled') {
+  const nextIdx = bonusAdvanceNextIdx;
+  bonusAdvanceNextIdx = null;
+  if (nextIdx !== null) {
+    engine.exitBonus(nextIdx);
+  } else if (bonusId === 'bobsled') {
     engine.exitBonus(4); // Continue to Act II (Level 5)!
   } else if (bonusId === 'avalanche') {
     engine.exitBonus(8); // Continue to Act III (Level 9)!

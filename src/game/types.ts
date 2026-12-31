@@ -43,6 +43,7 @@ export interface LedgeState {
   baseY: Float32Array;
   powder: Float32Array;
   packed: Float32Array;
+  blueSnow: Float32Array;
   ice: Float32Array;
   wetness: Float32Array;
   wetSheen: Float32Array;
@@ -61,6 +62,7 @@ export interface SnowParticle {
   kind:
     | 'snow'
     | 'heavy_snow'
+    | 'blue_snow'
     | 'sleet'
     | 'spray'
     | 'clump'
@@ -232,6 +234,12 @@ export interface SnownadoState {
   radius: number;
   height: number;
   spinPhase: number;
+  /** Violent erratic directional jerk state! */
+  jerkTimer: number;
+  jerkBurstTimer: number;
+  jerkVx: number;
+  jerkVy: number;
+  leanX: number;
 }
 
 export interface SweeperHelperState {
@@ -248,12 +256,15 @@ export interface SweeperHelperState {
   animPhase: number;
 }
 
+export type PortalKind = 'cave' | 'icebreaker' | 'siege';
+
 export interface SecretCaveState {
   visible: boolean;
+  kind: PortalKind;
   x: number;
   y: number;
   radius: number;
-  /** 0 = buried in snow, 1 = cleared with Broom -> enter secret cave! */
+  /** 0 = sealed/buried, 1 = opened with matching tool -> enter side game! */
   sweepProgress: number;
   entered: boolean;
   pulsePhase: number;

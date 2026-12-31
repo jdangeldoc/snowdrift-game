@@ -185,9 +185,9 @@ export class GameRenderer {
       this.drawAvalanches(ctx, s.avalanches);
     }
 
-    // 6b. Secret Cave inside Large Alpine Rocks (Sweep w/ Broom to open & enter!)
+    // 6b. In-Game Side-Game Portals (Secret Cave / Frozen Harbor / Snowball Fort!)
     if (s.secretCave.visible && !s.secretCave.entered) {
-      this.drawSecretCave(ctx, s.secretCave, s.activeTool === 'rake', s.time);
+      this.drawSecretCave(ctx, s.secretCave, s.activeTool, s.time);
     }
 
     // 6c. Active Little Sweeper Helper zipping across roofs!
@@ -739,22 +739,24 @@ export class GameRenderer {
     time: number,
     act: 1 | 2 | 3 | 4
   ): void {
-    const { x, cols, colWidth, baseY, powder, packed, ice, salt } = ledge;
+    const { x, cols, colWidth, baseY, powder, packed, blueSnow, ice, salt } = ledge;
     if (cols < 2) return;
 
     let maxD = 0;
     let minTopY = Infinity;
     let maxBaseY = -Infinity;
     let hasPacked = false;
+    let hasBlue = false;
     let hasIce = false;
     let hasSalt = false;
     for (let i = 0; i < cols; i++) {
-      const d = powder[i] + packed[i] + ice[i];
+      const d = powder[i] + packed[i] + blueSnow[i] + ice[i];
       if (d > maxD) maxD = d;
       const topY = baseY[i] - d;
       if (topY < minTopY) minTopY = topY;
       if (baseY[i] > maxBaseY) maxBaseY = baseY[i];
       if (packed[i] > 1.0) hasPacked = true;
+      if (blueSnow[i] > 0.35) hasBlue = true;
       if (ice[i] > 0.5) hasIce = true;
       if (salt[i] > 0.05) hasSalt = true;
     }
@@ -839,6 +841,69 @@ export class GameRenderer {
       ctx.fill();
     }
 
+    // 2b. Ultra-Light Airy Pale-Blue Feather Snow (ONLY the Air Blower can blow it!)
+    if (hasBlue) {
+      let bi = 0;
+      while (bi < cols) {
+        if (blueSnow[bi] <= 0.35) {
+          bi++;
+          continue;
+        }
+        const segStart = bi;
+        while (bi < cols && blueSnow[bi] > 0.35) bi++;
+        const segEnd = bi - 1;
+
+        ctx.beginPath();
+        for (let k = segStart; k <= segEnd; k++) {
+          const cx = x + (k + 0.5) * colWidth;
+          const puffWave = Math.sin(k * 0.85 + time * 2.6) * 1.4;
+          const topY = baseY[k] - (powder[k] + packed[k] + blueSnow[k]) - puffWave;
+          if (k === segStart) ctx.moveTo(cx, topY);
+          else ctx.lineTo(cx, topY);
+        }
+        for (let k = segEnd; k >= segStart; k--) {
+          const cx = x + (k + 0.5) * colWidth;
+          const botY = baseY[k] - (powder[k] + packed[k]) + 1.8;
+          ctx.lineTo(cx, botY);
+        }
+        ctx.closePath();
+
+        const blueGrad = ctx.createLinearGradient(0, minTopY - 4, 0, maxBaseY);
+        blueGrad.addColorStop(0, 'rgba(232, 249, 255, 0.96)');
+        blueGrad.addColorStop(0.45, 'rgba(176, 230, 255, 0.93)');
+        blueGrad.addColorStop(1, 'rgba(125, 211, 252, 0.88)');
+        ctx.fillStyle = blueGrad;
+        ctx.fill();
+
+        // Soft glowing airy baby-blue crest & wispy floating motes
+        ctx.beginPath();
+        for (let k = segStart; k <= segEnd; k++) {
+          const cx = x + (k + 0.5) * colWidth;
+          const puffWave = Math.sin(k * 0.85 + time * 2.6) * 1.4;
+          const topY = baseY[k] - (powder[k] + packed[k] + blueSnow[k]) - puffWave;
+          if (k === segStart) ctx.moveTo(cx, topY);
+          else ctx.lineTo(cx, topY);
+        }
+        ctx.strokeStyle = 'rgba(224, 247, 255, 0.96)';
+        ctx.lineWidth = 2.0;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        for (let k = segStart + 1; k <= segEnd; k += 4) {
+          const cx = x + (k + 0.5) * colWidth;
+          const floatY =
+            baseY[k] -
+            (powder[k] + packed[k] + blueSnow[k]) -
+            4 -
+            Math.abs(Math.sin(time * 2.8 + k * 0.9)) * 6;
+          ctx.fillStyle = 'rgba(186, 235, 255, 0.78)';
+          ctx.beginPath();
+          ctx.arc(cx + Math.sin(time * 3.1 + k) * 2.5, floatY, 1.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
     // 3. Glossy Translucent Cyan BLACK ICE Slab following curved top!
     if (hasIce) {
       let i = 0;
@@ -860,7 +925,7 @@ export class GameRenderer {
         }
         for (let k = segEnd; k >= segStart; k--) {
           const cx = x + (k + 0.5) * colWidth;
-          const botY = baseY[k] - (powder[k] + packed[k]) + 1.5;
+          const botY = baseY[k] - (powder[k] + packed[k] + blueSnow[k]) + 1.5;
           ctx.lineTo(cx, botY);
         }
         ctx.closePath();
@@ -1300,34 +1365,35 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  /** Swirling LETHAL Snownado funnel sweeping across roofs from top down to bottom! */
+  /** Swirling LETHAL Snownado funnel with violent directional whip-jerks! */
   private drawSnownado(ctx: CanvasRenderingContext2D, sn: SnownadoState, time: number): void {
     ctx.save();
     const topY = sn.y - sn.height;
-    const swayTop = Math.sin(sn.spinPhase * 0.32) * 16;
+    const isJerking = sn.jerkBurstTimer > 0;
+    const swayTop = Math.sin(sn.spinPhase * 0.32) * 16 + sn.leanX;
 
-    // Subtle red lethal danger halo at the base touchpoint
-    const basePulse = 0.72 + 0.28 * Math.sin(time * 16);
-    const dangerGlow = ctx.createRadialGradient(sn.x, sn.y - 6, 4, sn.x, sn.y - 6, sn.radius * 1.9);
-    dangerGlow.addColorStop(0, `rgba(239, 68, 68, ${0.42 * basePulse})`);
+    // Subtle red lethal danger halo at the base touchpoint (flashes fiercely on violent jerks!)
+    const basePulse = isJerking ? 1.15 : 0.72 + 0.28 * Math.sin(time * 16);
+    const dangerGlow = ctx.createRadialGradient(sn.x, sn.y - 6, 4, sn.x, sn.y - 6, sn.radius * (isJerking ? 2.4 : 1.9));
+    dangerGlow.addColorStop(0, `rgba(239, 68, 68, ${Math.min(0.85, (isJerking ? 0.68 : 0.42) * basePulse)})`);
     dangerGlow.addColorStop(0.55, `rgba(56, 189, 248, ${0.26 * basePulse})`);
     dangerGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
     ctx.fillStyle = dangerGlow;
     ctx.beginPath();
-    ctx.ellipse(sn.x, sn.y - 4, sn.radius * 1.9, sn.radius * 0.65, 0, 0, Math.PI * 2);
+    ctx.ellipse(sn.x, sn.y - 4, sn.radius * (isJerking ? 2.3 : 1.9), sn.radius * 0.65, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Translucent outer snow vortex body (widens smoothly toward top)
     const bodyGrad = ctx.createLinearGradient(sn.x, topY, sn.x, sn.y);
-    bodyGrad.addColorStop(0, 'rgba(186, 230, 253, 0.58)');
-    bodyGrad.addColorStop(0.45, 'rgba(241, 245, 249, 0.78)');
-    bodyGrad.addColorStop(1, 'rgba(224, 242, 254, 0.92)');
+    bodyGrad.addColorStop(0, isJerking ? 'rgba(254, 202, 202, 0.72)' : 'rgba(186, 230, 253, 0.58)');
+    bodyGrad.addColorStop(0.45, 'rgba(241, 245, 249, 0.82)');
+    bodyGrad.addColorStop(1, 'rgba(224, 242, 254, 0.94)');
 
     ctx.beginPath();
     ctx.moveTo(sn.x + swayTop - sn.radius * 1.85, topY);
-    ctx.quadraticCurveTo(sn.x - sn.radius * 0.9, sn.y - sn.height * 0.45, sn.x - sn.radius * 0.46, sn.y);
+    ctx.quadraticCurveTo(sn.x + swayTop * 0.35 - sn.radius * 0.9, sn.y - sn.height * 0.45, sn.x - sn.radius * 0.46, sn.y);
     ctx.lineTo(sn.x + sn.radius * 0.46, sn.y);
-    ctx.quadraticCurveTo(sn.x + sn.radius * 0.9, sn.y - sn.height * 0.45, sn.x + swayTop + sn.radius * 1.85, topY);
+    ctx.quadraticCurveTo(sn.x + swayTop * 0.35 + sn.radius * 0.9, sn.y - sn.height * 0.45, sn.x + swayTop + sn.radius * 1.85, topY);
     ctx.closePath();
     ctx.fillStyle = bodyGrad;
     ctx.fill();
@@ -1341,8 +1407,12 @@ export class GameRenderer {
       const rx = sn.radius * (0.48 + t * 1.42);
       const thickness = 3.2 + t * 4.5;
 
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(255, 255, 255, 0.85)' : 'rgba(125, 211, 252, 0.78)';
-      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = isJerking && i % 2 === 1
+        ? 'rgba(252, 165, 165, 0.92)'
+        : i % 2 === 0
+          ? 'rgba(255, 255, 255, 0.85)'
+          : 'rgba(125, 211, 252, 0.78)';
+      ctx.lineWidth = isJerking ? 3.2 : 2.6;
       ctx.beginPath();
       ctx.ellipse(sn.x + sway, ry, rx, thickness, 0, 0, Math.PI * 2);
       ctx.stroke();
@@ -1365,18 +1435,18 @@ export class GameRenderer {
 
     // Crisp warning label above funnel
     const labelY = Math.max(58, topY - 18);
-    ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
+    ctx.fillStyle = isJerking ? 'rgba(185, 28, 28, 0.95)' : 'rgba(127, 29, 29, 0.88)';
     this.roundRect(ctx, sn.x + swayTop - 58, labelY - 11, 116, 20, 10);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(252, 165, 165, 0.85)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = isJerking ? '#fef08a' : 'rgba(252, 165, 165, 0.85)';
+    ctx.lineWidth = isJerking ? 1.8 : 1.2;
     ctx.stroke();
 
-    ctx.fillStyle = '#fecaca';
+    ctx.fillStyle = isJerking ? '#fef08a' : '#fecaca';
     ctx.font = '700 10px JetBrains Mono, monospace';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('🌪 SNOWNADO! DODGE', sn.x + swayTop, labelY - 1);
+    ctx.fillText(isJerking ? '⚡ SNOWNADO JERK!' : '🌪 SNOWNADO! DODGE', sn.x + swayTop, labelY - 1);
 
     ctx.restore();
   }
@@ -1573,11 +1643,11 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  /** Large snowy alpine rocks concealing the Secret Cave — sweep with Broom to enter! */
+  /** In-game Tool-Gated Side-Game Portals: Secret Cave (Broom), Frozen Harbor (Ice Pick/Salt), Snowball Fort (Broom/Shovel)! */
   private drawSecretCave(
     ctx: CanvasRenderingContext2D,
     cave: SecretCaveState,
-    hasBroomSelected: boolean,
+    activeTool: ToolId,
     time: number
   ): void {
     const x = cave.x;
@@ -1586,6 +1656,174 @@ export class GameRenderer {
 
     ctx.save();
     ctx.translate(x, y);
+
+    if (cave.kind === 'icebreaker') {
+      const toolReady = activeTool === 'pick' || activeTool === 'salt';
+      // Shimmering arctic cyan aura
+      const aura = ctx.createRadialGradient(0, -28, 6, 0, -28, 74);
+      aura.addColorStop(0, `rgba(56, 189, 248, ${0.34 + cave.sweepProgress * 0.42})`);
+      aura.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, -28, 74, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wooden dock pilings & brass ship wheel inside frozen crystal block
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-34, -14, 68, 18);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(0, -34, 20, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let s = 0; s < 8; s++) {
+        const a = (s * Math.PI) / 4 + time * 0.35;
+        ctx.beginPath();
+        ctx.moveTo(0, -34);
+        ctx.lineTo(Math.cos(a) * 26, -34 + Math.sin(a) * 26);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#fde68a';
+      ctx.beginPath();
+      ctx.arc(0, -34, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Translucent jagged cyan ice casing shrinking as player cracks/salts it!
+      const iceCover = Math.max(0, 1 - cave.sweepProgress);
+      if (iceCover > 0.03) {
+        const iceH = 62 * iceCover;
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.62)';
+        ctx.strokeStyle = 'rgba(224, 242, 254, 0.94)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-40, 4);
+        ctx.lineTo(-34, 4 - iceH * 0.85);
+        ctx.lineTo(-10, 4 - iceH);
+        ctx.lineTo(18, 4 - iceH * 0.92);
+        ctx.lineTo(40, 4 - iceH * 0.55);
+        ctx.lineTo(38, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      if (cave.sweepProgress > 0.01) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, -28, 34, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, -28, 34, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * cave.sweepProgress);
+        ctx.stroke();
+      }
+
+      const labelText =
+        cave.sweepProgress > 0.05
+          ? `⛏️ BREAKING ICE ${Math.round(cave.sweepProgress * 100)}%`
+          : toolReady
+            ? '🚢 ICE-BREAKER — CRACK!'
+            : '🚢 ICE-BREAKER (PICK 4 / SALT 3)';
+      ctx.fillStyle = `rgba(12, 28, 46, ${0.88 * pulse + 0.1})`;
+      this.roundRect(ctx, -92, -88, 184, 20, 10);
+      ctx.fill();
+      ctx.strokeStyle = toolReady ? 'rgba(56, 189, 248, 0.95)' : 'rgba(148, 163, 184, 0.65)';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.fillStyle = toolReady ? '#bae6fd' : '#e2e8f0';
+      ctx.font = '700 10px JetBrains Mono, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labelText, 0, -78);
+      ctx.restore();
+      return;
+    }
+
+    if (cave.kind === 'siege') {
+      const toolReady = activeTool === 'rake' || activeTool === 'shovel';
+      const aura = ctx.createRadialGradient(0, -26, 6, 0, -26, 74);
+      aura.addColorStop(0, `rgba(249, 115, 22, ${0.32 + cave.sweepProgress * 0.42})`);
+      aura.addColorStop(1, 'rgba(249, 115, 22, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, -26, 74, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Snowball Fort timber wall battlements + fluttering crimson pennant
+      ctx.fillStyle = '#78350f';
+      this.roundRect(ctx, -40, -34, 80, 38, 4);
+      ctx.fill();
+      ctx.fillStyle = '#92400e';
+      for (let m = -36; m <= 24; m += 20) {
+        ctx.fillRect(m, -46, 14, 14);
+      }
+      // Flagpole + waving banner
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -34);
+      ctx.lineTo(0, -70);
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(0, -70);
+      ctx.lineTo(28, -62 + Math.sin(time * 9) * 3);
+      ctx.lineTo(0, -52);
+      ctx.closePath();
+      ctx.fill();
+
+      // Buried snow mound covering fort — shrinks as player clears it!
+      const snowCover = Math.max(0, 1 - cave.sweepProgress);
+      if (snowCover > 0.03) {
+        const plugH = 48 * snowCover;
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.moveTo(-46, 4);
+        ctx.quadraticCurveTo(-18, 4 - plugH * 1.15, 0, 4 - plugH);
+        ctx.quadraticCurveTo(22, 4 - plugH * 1.1, 46, 4);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      if (cave.sweepProgress > 0.01) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(0, -26, 34, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = '#fb923c';
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(0, -26, 34, -Math.PI * 0.5, -Math.PI * 0.5 + Math.PI * 2 * cave.sweepProgress);
+        ctx.stroke();
+      }
+
+      const labelText =
+        cave.sweepProgress > 0.05
+          ? `🧹 UNCOVERING FORT ${Math.round(cave.sweepProgress * 100)}%`
+          : toolReady
+            ? '🏰 FORT SIEGE — UNCOVER!'
+            : '🏰 FORT SIEGE (BROOM 1 / SHOVEL 2)';
+      ctx.fillStyle = `rgba(34, 16, 18, ${0.88 * pulse + 0.1})`;
+      this.roundRect(ctx, -96, -92, 192, 20, 10);
+      ctx.fill();
+      ctx.strokeStyle = toolReady ? 'rgba(251, 146, 60, 0.95)' : 'rgba(148, 163, 184, 0.65)';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.fillStyle = toolReady ? '#fed7aa' : '#e2e8f0';
+      ctx.font = '700 10px JetBrains Mono, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labelText, 0, -82);
+      ctx.restore();
+      return;
+    }
+
+    const hasBroomSelected = activeTool === 'rake';
 
     // Warm golden mystery glow radiating from deep inside the rock formation
     const aura = ctx.createRadialGradient(0, -24, 6, 0, -24, 72);
@@ -2070,6 +2308,15 @@ export class GameRenderer {
         ctx.fill();
       } else if (p.kind === 'heavy_snow') {
         ctx.fillStyle = 'rgba(203, 221, 240, 0.92)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'blue_snow') {
+        ctx.fillStyle = 'rgba(147, 217, 255, 0.45)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * 1.55, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(224, 247, 255, 0.96)';
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
         ctx.fill();

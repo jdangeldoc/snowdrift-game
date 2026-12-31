@@ -10,6 +10,7 @@ import type {
   MonsterKind,
   PlowTruckState,
   PointerState,
+  PortalKind,
   RcPlowState,
   SecretCaveState,
   SnowmanState,
@@ -37,8 +38,10 @@ export interface EntityStepEvents {
   largeMonsterKill: string | null;
   snownadoKill: boolean;
   snownadoSpawned: boolean;
+  snownadoJerked: boolean;
   magicSnowballHit: boolean;
   secretCaveEntered: boolean;
+  secretPortalEntered: PortalKind | null;
   snowmanSecretPos: { x: number; y: number } | null;
 }
 
@@ -89,6 +92,11 @@ export class EntityManager {
     radius: 34,
     height: 155,
     spinPhase: 0,
+    jerkTimer: 1.2,
+    jerkBurstTimer: 0,
+    jerkVx: 0,
+    jerkVy: 0,
+    leanX: 0,
   };
 
   helper: SweeperHelperState = {
@@ -107,6 +115,7 @@ export class EntityManager {
 
   secretCave: SecretCaveState = {
     visible: false,
+    kind: 'cave',
     x: 0,
     y: 0,
     radius: 44,
@@ -145,6 +154,12 @@ export class EntityManager {
     this.snownado.active = false;
     this.helper.mode = 'hidden';
     this.secretCave.visible = false;
+    this.secretCave.kind =
+      level.id >= 6 && level.id <= 8
+        ? 'icebreaker'
+        : level.id >= 9 && level.id <= 11
+          ? 'siege'
+          : 'cave';
     this.secretCave.sweepProgress = 0;
     this.secretCave.entered = false;
     this.snowmanCheers = 0;
@@ -392,6 +407,11 @@ export class EntityManager {
       radius: 32,
       height: 150,
       spinPhase: 0,
+      jerkTimer: 0.9 + Math.random() * 0.7,
+      jerkBurstTimer: 0,
+      jerkVx: 0,
+      jerkVy: 0,
+      leanX: 0,
     };
   }
 
@@ -439,8 +459,10 @@ export class EntityManager {
       largeMonsterKill: null,
       snownadoKill: false,
       snownadoSpawned: false,
+      snownadoJerked: false,
       magicSnowballHit: false,
       secretCaveEntered: false,
+      secretPortalEntered: null,
       snowmanSecretPos: null,
     };
 
@@ -470,68 +492,128 @@ export class EntityManager {
             sn.y = sn.targetY;
             sn.phase = 'sweeping';
           }
-        } else if (sn.phase === 'sweeping') {
-          const ledge = world.ledges[sn.pathOrder[sn.pathStep]];
-          if (ledge) {
-            sn.x += sn.sweepDir * speed * dt;
-            sn.y = world.getBaseYAtX(ledge, sn.x);
-
-            // Snownado dumps swirling drift snow & flings snow debris as it rips across the roof!
-            const col = Math.min(ledge.cols - 1, Math.max(0, Math.floor((sn.x - ledge.x) / ledge.colWidth)));
-            if (Math.random() < dt * 14) {
-              world.depositSnow(ledge, col, 1.8, false);
+        } else if (sn.phase === 'sweeping' || sn.phase === 'moving_to_next') {
+          // VIOLENT UNPREDICTABLE 360° JERKS — whips suddenly in ANY direction so it's thrilling & hard to dodge!
+          sn.jerkTimer -= dt;
+          if (sn.jerkTimer <= 0 && sn.jerkBurstTimer <= 0) {
+            let ang: number;
+            if (pointer.inside && Math.random() < 0.35) {
+              // Chaotic lunge loosely angled near player with ±35° wild variance
+              ang = Math.atan2(pointer.y - (sn.y - 45), pointer.x - sn.x) + (Math.random() - 0.5) * 1.25;
+            } else {
+              // Purely unpredictable 360° violent whip in any direction!
+              ang = Math.random() * Math.PI * 2;
             }
-            if (Math.random() < 0.75) {
+            const jerkSpeed = 580 + Math.random() * 270;
+            sn.jerkVx = Math.cos(ang) * jerkSpeed;
+            sn.jerkVy = Math.sin(ang) * jerkSpeed;
+            sn.jerkBurstTimer = 0.24 + Math.random() * 0.14;
+            sn.jerkTimer = 0.72 + Math.random() * 1.05;
+            events.snownadoJerked = true;
+            for (let k = 0; k < 14; k++) {
               world.spawnParticle(
-                sn.x + (Math.random() - 0.5) * 44,
-                sn.y - Math.random() * sn.height * 0.85,
-                Math.cos(sn.spinPhase) * 160,
-                -70 - Math.random() * 80,
-                2.5 + Math.random() * 2.5,
-                'spray',
-                0.75,
+                sn.x + (Math.random() - 0.5) * 32,
+                sn.y - Math.random() * sn.height * 0.8,
+                sn.jerkVx * 0.45 + (Math.random() - 0.5) * 160,
+                sn.jerkVy * 0.45 - 60,
+                2.8 + Math.random() * 2.2,
+                'wind_puff',
+                0.45,
                 0,
-                0.6
+                0.4
               );
             }
+          }
 
-            const reachedEnd =
-              (sn.sweepDir === 1 && sn.x >= ledge.x + ledge.width - 12) ||
-              (sn.sweepDir === -1 && sn.x <= ledge.x + 12);
+          if (sn.jerkBurstTimer > 0) {
+            sn.jerkBurstTimer = Math.max(0, sn.jerkBurstTimer - dt);
+            sn.spinPhase += dt * 18;
+            sn.x = Math.max(36, Math.min(world.width - 36, sn.x + sn.jerkVx * dt));
+            sn.y = Math.max(96, Math.min(world.height - 54, sn.y + sn.jerkVy * dt));
+            const targetLean = Math.max(-44, Math.min(44, sn.jerkVx * 0.065));
+            sn.leanX += (targetLean - sn.leanX) * Math.min(1, dt * 20);
+            if (Math.random() < 0.9) {
+              world.spawnParticle(
+                sn.x + (Math.random() - 0.5) * 40,
+                sn.y - Math.random() * sn.height * 0.85,
+                -sn.jerkVx * 0.35 + (Math.random() - 0.5) * 90,
+                -sn.jerkVy * 0.25 - 40,
+                2.8 + Math.random() * 2.4,
+                'spray',
+                0.6,
+                0,
+                0.5
+              );
+            }
+          } else {
+            sn.leanX *= Math.max(0, 1 - dt * 7.5);
+            if (sn.phase === 'sweeping') {
+              const ledge = world.ledges[sn.pathOrder[sn.pathStep]];
+              if (ledge) {
+                sn.x += sn.sweepDir * speed * dt;
+                const clampedX = Math.max(ledge.x, Math.min(ledge.x + ledge.width, sn.x));
+                const idealY = world.getBaseYAtX(ledge, clampedX);
+                sn.y += (idealY - sn.y) * Math.min(1, dt * 7.2);
 
-            if (reachedEnd) {
-              sn.pathStep++;
-              if (sn.pathStep >= sn.pathOrder.length) {
-                sn.phase = 'exiting';
-              } else {
-                const nextLedge = world.ledges[sn.pathOrder[sn.pathStep]];
-                // Sweep from whichever end of the next roof is closest!
-                const distLeft = Math.abs(sn.x - nextLedge.x);
-                const distRight = Math.abs(sn.x - (nextLedge.x + nextLedge.width));
-                if (distLeft <= distRight) {
-                  sn.targetX = nextLedge.x + 14;
-                  sn.sweepDir = 1;
-                } else {
-                  sn.targetX = nextLedge.x + nextLedge.width - 14;
-                  sn.sweepDir = -1;
+                // Snownado dumps swirling drift snow & flings snow debris as it rips across the roof!
+                if (sn.x >= ledge.x && sn.x <= ledge.x + ledge.width && Math.abs(sn.y - idealY) < 42) {
+                  const col = Math.min(ledge.cols - 1, Math.max(0, Math.floor((sn.x - ledge.x) / ledge.colWidth)));
+                  if (Math.random() < dt * 14) {
+                    world.depositSnow(ledge, col, 1.8, false);
+                  }
                 }
-                sn.targetY = world.getBaseYAtX(nextLedge, sn.targetX);
-                sn.phase = 'moving_to_next';
+                if (Math.random() < 0.75) {
+                  world.spawnParticle(
+                    sn.x + (Math.random() - 0.5) * 44,
+                    sn.y - Math.random() * sn.height * 0.85,
+                    Math.cos(sn.spinPhase) * 160,
+                    -70 - Math.random() * 80,
+                    2.5 + Math.random() * 2.5,
+                    'spray',
+                    0.75,
+                    0,
+                    0.6
+                  );
+                }
+
+                const reachedEnd =
+                  (sn.sweepDir === 1 && sn.x >= ledge.x + ledge.width - 12) ||
+                  (sn.sweepDir === -1 && sn.x <= ledge.x + 12);
+
+                if (reachedEnd) {
+                  sn.pathStep++;
+                  if (sn.pathStep >= sn.pathOrder.length) {
+                    sn.phase = 'exiting';
+                  } else {
+                    const nextLedge = world.ledges[sn.pathOrder[sn.pathStep]];
+                    const distLeft = Math.abs(sn.x - nextLedge.x);
+                    const distRight = Math.abs(sn.x - (nextLedge.x + nextLedge.width));
+                    if (distLeft <= distRight) {
+                      sn.targetX = nextLedge.x + 14;
+                      sn.sweepDir = 1;
+                    } else {
+                      sn.targetX = nextLedge.x + nextLedge.width - 14;
+                      sn.sweepDir = -1;
+                    }
+                    sn.targetY = world.getBaseYAtX(nextLedge, sn.targetX);
+                    sn.phase = 'moving_to_next';
+                  }
+                }
+              }
+            } else if (sn.phase === 'moving_to_next') {
+              const dx = sn.targetX - sn.x;
+              const dy = sn.targetY - sn.y;
+              const dist = Math.hypot(dx, dy);
+              if (dist < 14) {
+                sn.x = sn.targetX;
+                sn.y = sn.targetY;
+                sn.phase = 'sweeping';
+              } else {
+                const mv = Math.min(dist, 220 * latePace * dt);
+                sn.x += (dx / dist) * mv;
+                sn.y += (dy / dist) * mv;
               }
             }
-          }
-        } else if (sn.phase === 'moving_to_next') {
-          const dx = sn.targetX - sn.x;
-          const dy = sn.targetY - sn.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 10) {
-            sn.x = sn.targetX;
-            sn.y = sn.targetY;
-            sn.phase = 'sweeping';
-          } else {
-            const mv = Math.min(dist, 210 * latePace * dt);
-            sn.x += (dx / dist) * mv;
-            sn.y += (dy / dist) * mv;
           }
         } else if (sn.phase === 'exiting') {
           sn.x += sn.sweepDir * 220 * dt;
@@ -636,9 +718,15 @@ export class EntityManager {
         }
       } else {
         this.secretCave.pulsePhase += dt * 4;
-        // Player must use BROOM ('rake') over the cave rocks to clear snow & enter!
+        // Player uses the matching tool over the in-game portal to unlock & enter its winter side game!
+        const toolMatchesPortal =
+          this.secretCave.kind === 'icebreaker'
+            ? activeTool === 'pick' || activeTool === 'salt'
+            : this.secretCave.kind === 'siege'
+              ? activeTool === 'rake' || activeTool === 'shovel'
+              : activeTool === 'rake';
         if (
-          activeTool === 'rake' &&
+          toolMatchesPortal &&
           pointer.inside &&
           (pointer.speed > 20 || pointer.down) &&
           Math.hypot(pointer.x - this.secretCave.x, pointer.y - (this.secretCave.y - 24)) <
@@ -652,7 +740,7 @@ export class EntityManager {
               pointer.vx * 0.35 + (Math.random() - 0.5) * 110,
               -70 - Math.random() * 80,
               3,
-              'spray',
+              this.secretCave.kind === 'icebreaker' ? 'ice_shard' : 'spray',
               0.8,
               0,
               0.3
@@ -661,6 +749,7 @@ export class EntityManager {
           if (this.secretCave.sweepProgress >= 1) {
             this.secretCave.entered = true;
             events.secretCaveEntered = true;
+            events.secretPortalEntered = this.secretCave.kind;
           }
         }
       }
