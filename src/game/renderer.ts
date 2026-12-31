@@ -3,6 +3,7 @@ import type {
   AvalancheBall,
   BlastRing,
   BuriedTreasure,
+  CabinHideoutState,
   CocoaFlare,
   FloatingPopup,
   HazardProjectile,
@@ -10,6 +11,7 @@ import type {
   LevelDef,
   MagicSnowball,
   MonsterEntity,
+  PlayerCosmetics,
   PlowTruckState,
   PointerState,
   RcPlowState,
@@ -19,6 +21,7 @@ import type {
   SweeperHelperState,
   ToolId,
 } from './types';
+import { getToolHandleDef, getTruckPaintDef } from './village';
 import type { SnowWorld } from './snow';
 import type { SpriteBank, SpriteKey } from './sprites';
 
@@ -62,6 +65,8 @@ export interface RenderContextState {
   shakeX: number;
   shakeY: number;
   time: number;
+  cosmetics: PlayerCosmetics;
+  cabinHideout: CabinHideoutState;
 }
 
 const TOOL_SPRITE_MAP: Record<ToolId, SpriteKey> = {
@@ -140,11 +145,18 @@ export class GameRenderer {
       this.drawFrostBow(ctx, width, height, s.frostBowTimer);
     }
 
-    // 2. Backdrop Silhouette or Screenshot Homage Card
-    if (s.level.id > 1) {
+    // 2. Backdrop Silhouette: Countryside Pond & Pine Woods (Town 2) OR City Silhouette OR Homage Card
+    if (s.level.countryPond) {
+      this.drawCountrysideBackdrop(ctx, width, height, s.dawnProgress, s.level.act, s.time);
+    } else if (s.level.id > 1) {
       this.drawCitySilhouette(ctx, width, height, s.dawnProgress, s.level.act);
     } else {
       this.drawScreenshotHomageCards(ctx, width, height, s.time);
+    }
+
+    // 2b. Small Cozy Country Cabin Hideout (Town 2 — shelter here during Extreme Conditions!)
+    if (s.cabinHideout.active) {
+      this.drawCabinHideout(ctx, s.cabinHideout, s.time);
     }
 
     // 3. Ledges (with Visual Contrast Reveal + Wet-Sheen Melted Trails & Refreeze Frost Veins!)
@@ -163,10 +175,10 @@ export class GameRenderer {
     }
     for (const rc of s.rcPlows) {
       const ledge = s.world.ledges[rc.ledgeIndex];
-      if (ledge) this.drawRcPlow(ctx, rc, ledge, s.world, s.sprites);
+      if (ledge) this.drawRcPlow(ctx, rc, ledge, s.world, s.sprites, s.cosmetics, s.time);
     }
     if (s.plowTruck.active) {
-      this.drawPlowTruck(ctx, s.plowTruck, s.sprites);
+      this.drawPlowTruck(ctx, s.plowTruck, s.sprites, s.cosmetics, s.time);
     }
 
     // 6. Smooth Spline Snowdrifts + Heavy Packed Layer + Glowing Cyan Black Ice + Diamond Sparkles
@@ -217,9 +229,12 @@ export class GameRenderer {
       this.drawBlastRings(ctx, s.blastRings);
     }
 
-    // 10. Blizzard atmospheric haze & wind streaks
+    // 10. Blizzard atmospheric haze & wind streaks + Town 2 Extreme Conditions Squall Overlay!
     if (s.blizzardIntensity > 0.04) {
       this.drawBlizzardOverlay(ctx, width, height, s.blizzardIntensity, s.windX, s.time);
+    }
+    if (s.cabinHideout.active && (s.cabinHideout.squallIntensity > 0.04 || s.cabinHideout.squallPhase !== 'calm')) {
+      this.drawExtremeSquallOverlay(ctx, width, height, s.cabinHideout, s.time);
     }
 
     // 10a0. Near-Miss Crystalline Frost Creep on Viewport Corners (>=78% Snow Load!)
@@ -268,8 +283,8 @@ export class GameRenderer {
       ctx.fillRect(0, 0, width, height);
     }
 
-    // 12. Crisp Directional Illustrated Tool Instrument Cursor (NO ring!)
-    if (s.pointer.inside) {
+    // 12. Crisp Directional Illustrated Tool Instrument Cursor (NO ring — personalized handle & charm!)
+    if (s.pointer.inside && !s.cabinHideout.playerInside) {
       this.drawCursor(
         ctx,
         s.pointer,
@@ -278,7 +293,8 @@ export class GameRenderer {
         s.time,
         s.invulnTimer,
         s.thermalCooldown,
-        s.saltReloadTimer
+        s.saltReloadTimer,
+        s.cosmetics
       );
     }
 
@@ -493,6 +509,355 @@ export class GameRenderer {
       }
       ctx.fillStyle = fill;
     }
+    ctx.restore();
+  }
+
+  /** TOWN 2: Scenic Piney Creek Countryside — snowy pine hills, split-rail fence & glistening Country Pond! */
+  private drawCountrysideBackdrop(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    dawn: number,
+    act: 1 | 2 | 3 | 4,
+    time: number
+  ): void {
+    ctx.save();
+
+    // Distant snowy pine hills
+    const hillGrad = ctx.createLinearGradient(0, h * 0.42, 0, h);
+    if (act === 3) {
+      hillGrad.addColorStop(0, '#4c2c52');
+      hillGrad.addColorStop(0.55, '#302440');
+      hillGrad.addColorStop(1, '#1e1b30');
+    } else if (act === 4 && dawn > 0.2) {
+      hillGrad.addColorStop(0, '#334155');
+      hillGrad.addColorStop(1, '#1e293b');
+    } else {
+      hillGrad.addColorStop(0, '#1e3246');
+      hillGrad.addColorStop(0.55, '#162738');
+      hillGrad.addColorStop(1, '#0f1c2a');
+    }
+    ctx.fillStyle = hillGrad;
+    ctx.beginPath();
+    ctx.moveTo(-20, h);
+    for (let x = -20; x <= w + 40; x += 48) {
+      const hy = h * 0.64 + Math.sin(x * 0.0045 + 0.8) * 34 + Math.cos(x * 0.009) * 16;
+      ctx.lineTo(x, hy);
+    }
+    ctx.lineTo(w + 40, h);
+    ctx.closePath();
+    ctx.fill();
+
+    // Snowy evergreen pine grove silhouettes across the countryside ridge
+    for (let x = 22; x < w - 18; x += 58) {
+      const seed = Math.sin(x * 0.13) * 0.5 + 0.5;
+      const baseY = h * 0.67 + Math.sin(x * 0.0045 + 0.8) * 24 + seed * 14;
+      const treeH = 44 + seed * 42;
+      const treeW = 16 + seed * 11;
+      ctx.fillStyle = act === 3 ? 'rgba(34, 24, 46, 0.88)' : 'rgba(15, 36, 48, 0.88)';
+      ctx.beginPath();
+      ctx.moveTo(x, baseY - treeH);
+      ctx.lineTo(x - treeW, baseY);
+      ctx.lineTo(x + treeW, baseY);
+      ctx.closePath();
+      ctx.fill();
+      // Snowy pine tips
+      ctx.fillStyle = 'rgba(226, 240, 255, 0.34)';
+      ctx.beginPath();
+      ctx.moveTo(x, baseY - treeH);
+      ctx.lineTo(x - treeW * 0.52, baseY - treeH * 0.52);
+      ctx.lineTo(x + treeW * 0.52, baseY - treeH * 0.52);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Soft snowy countryside ground meadow
+    const meadow = ctx.createLinearGradient(0, h * 0.72, 0, h);
+    meadow.addColorStop(0, '#cbd5e1');
+    meadow.addColorStop(0.35, '#94a3b8');
+    meadow.addColorStop(1, '#475569');
+    ctx.fillStyle = meadow;
+    ctx.globalAlpha = 0.24;
+    ctx.fillRect(0, h * 0.72, w, h * 0.28);
+    ctx.globalAlpha = 1;
+
+    // Rustic wooden split-rail country fence along the left meadow
+    ctx.strokeStyle = 'rgba(120, 74, 42, 0.55)';
+    ctx.lineWidth = 3;
+    const fenceY = h * 0.74;
+    ctx.beginPath();
+    ctx.moveTo(12, fenceY);
+    ctx.lineTo(w * 0.38, fenceY + 4);
+    ctx.moveTo(12, fenceY + 12);
+    ctx.lineTo(w * 0.38, fenceY + 16);
+    for (let fx = 24; fx <= w * 0.38; fx += 44) {
+      ctx.moveTo(fx, fenceY - 6);
+      ctx.lineTo(fx, fenceY + 24);
+    }
+    ctx.stroke();
+
+    // SHIMMERING COUNTRY POND (scenic icy pond with snowy bank, cattails & moonlight shimmer!)
+    const pondX = w * 0.45;
+    const pondY = h * 0.885;
+    const pondRx = Math.min(w * 0.34, 340);
+    const pondRy = Math.min(h * 0.11, 72);
+
+    // Snowy shoreline rim
+    ctx.fillStyle = 'rgba(226, 238, 250, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(pondX, pondY, pondRx + 14, pondRy + 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Frozen/crystalline deep teal-blue country pond water
+    const pondGrad = ctx.createRadialGradient(pondX - pondRx * 0.18, pondY - pondRy * 0.25, 10, pondX, pondY, pondRx);
+    pondGrad.addColorStop(0, 'rgba(125, 211, 252, 0.72)');
+    pondGrad.addColorStop(0.55, 'rgba(14, 116, 144, 0.72)');
+    pondGrad.addColorStop(1, 'rgba(15, 42, 68, 0.85)');
+    ctx.fillStyle = pondGrad;
+    ctx.beginPath();
+    ctx.ellipse(pondX, pondY, pondRx, pondRy, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft shimmering water/ice reflection ripples across the pond
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.42)';
+    ctx.lineWidth = 1.6;
+    for (let r = 0; r < 6; r++) {
+      const rx = pondX - pondRx * 0.55 + r * (pondRx * 0.22) + Math.sin(time * 1.6 + r) * 8;
+      const ry = pondY - pondRy * 0.32 + (r % 3) * (pondRy * 0.28);
+      ctx.beginPath();
+      ctx.moveTo(rx - 22, ry);
+      ctx.lineTo(rx + 22, ry);
+      ctx.stroke();
+    }
+
+    // Cattails & snowy pond reeds along the pond edge
+    const reedSpots = [pondX - pondRx + 12, pondX - pondRx + 26, pondX + pondRx - 22, pondX + pondRx - 10];
+    for (let i = 0; i < reedSpots.length; i++) {
+      const rx = reedSpots[i];
+      const sway = Math.sin(time * 2.2 + i * 1.4) * 3;
+      ctx.strokeStyle = 'rgba(101, 163, 13, 0.65)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(rx, pondY + 4);
+      ctx.quadraticCurveTo(rx + sway * 0.5, pondY - 18, rx + sway, pondY - 34);
+      ctx.stroke();
+      ctx.fillStyle = '#78350f';
+      ctx.beginPath();
+      ctx.ellipse(rx + sway, pondY - 29, 3, 7, 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  /** TOWN 2: Small Cozy Country Cabin you can HIDE INSIDE during Extreme Conditions! */
+  private drawCabinHideout(
+    ctx: CanvasRenderingContext2D,
+    cb: CabinHideoutState,
+    time: number
+  ): void {
+    const x = cb.x;
+    const y = cb.y;
+    const w = cb.width;
+    const h = cb.height;
+    const urgent = cb.squallPhase === 'warning' || cb.squallPhase === 'active';
+    const pulse = 0.72 + 0.28 * Math.sin(time * (urgent ? 10 : 3.2));
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Warm protective hearth glow radiating from cabin (stronger when player shelters inside or during Extreme Storm!)
+    const auraR = cb.playerInside ? 128 : urgent ? 114 : 84;
+    const aura = ctx.createRadialGradient(0, -h * 0.42, 12, 0, -h * 0.42, auraR);
+    aura.addColorStop(
+      0,
+      cb.playerInside
+        ? `rgba(253, 224, 71, ${(0.55 * pulse).toFixed(3)})`
+        : urgent
+          ? `rgba(251, 191, 36, ${(0.46 * pulse).toFixed(3)})`
+          : 'rgba(251, 191, 36, 0.2)'
+    );
+    aura.addColorStop(1, 'rgba(251, 191, 36, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.42, auraR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Stone chimney + gentle cozy curling smoke puffs
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(w * 0.2, -h - 14, 16, 36);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(w * 0.2 - 2, -h - 16, 20, 5);
+    for (let s = 0; s < 4; s++) {
+      const st = ((time * 0.6 + s * 0.25) % 1);
+      const sx = w * 0.2 + 8 + Math.sin(time * 2 + s * 2) * (6 + st * 10);
+      const sy = -h - 20 - st * 44;
+      ctx.fillStyle = `rgba(241, 245, 249, ${((1 - st) * 0.45).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4.5 + st * 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Timber log walls
+    const wallW = w * 0.84;
+    const wallH = h * 0.62;
+    ctx.fillStyle = '#78350f';
+    this.roundRect(ctx, -wallW * 0.5, -wallH, wallW, wallH + 6, 4);
+    ctx.fill();
+    // Horizontal cabin log ridges
+    ctx.strokeStyle = 'rgba(69, 26, 3, 0.65)';
+    ctx.lineWidth = 2;
+    for (let ly = -wallH + 9; ly < 0; ly += 10) {
+      ctx.beginPath();
+      ctx.moveTo(-wallW * 0.5, ly);
+      ctx.lineTo(wallW * 0.5, ly);
+      ctx.stroke();
+    }
+
+    // Steep snowy pitched cabin roof
+    ctx.fillStyle = '#451a03';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.58, -wallH + 4);
+    ctx.lineTo(0, -h - 4);
+    ctx.lineTo(w * 0.58, -wallH + 4);
+    ctx.closePath();
+    ctx.fill();
+    // Thick white snow blanket draped across cabin roof
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.58, -wallH + 2);
+    ctx.lineTo(0, -h - 6);
+    ctx.lineTo(w * 0.58, -wallH + 2);
+    ctx.lineTo(w * 0.52, -wallH + 10);
+    ctx.lineTo(0, -h + 8);
+    ctx.lineTo(-w * 0.52, -wallH + 10);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing cozy mullioned cabin window (left of door)
+    ctx.fillStyle = cb.playerInside ? '#fef08a' : '#fbbf24';
+    this.roundRect(ctx, -wallW * 0.38, -wallH * 0.68, 22, 22, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#451a03';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-wallW * 0.38 + 11, -wallH * 0.68);
+    ctx.lineTo(-wallW * 0.38 + 11, -wallH * 0.68 + 22);
+    ctx.moveTo(-wallW * 0.38, -wallH * 0.68 + 11);
+    ctx.lineTo(-wallW * 0.38 + 22, -wallH * 0.68 + 11);
+    ctx.stroke();
+
+    // Inviting Cabin Doorway (swings open revealing glowing fireplace warmth when you shelter inside!)
+    const doorX = 6;
+    const doorW = 28;
+    const doorH = 42;
+    // Warm sunlit interior hearth behind the door
+    ctx.fillStyle = cb.playerInside ? '#fde047' : '#f59e0b';
+    this.roundRect(ctx, doorX, -doorH + 4, doorW, doorH, 4);
+    ctx.fill();
+    // Wooden door panel (shrinks in width as it swings open!)
+    const closedFrac = Math.max(0.18, 1 - cb.doorOpen * 0.82);
+    ctx.fillStyle = '#5c240a';
+    this.roundRect(ctx, doorX, -doorH + 4, doorW * closedFrac, doorH, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#fde68a';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Protective glowing shield dome around cabin while player hides inside!
+    if (cb.playerInside) {
+      ctx.strokeStyle = `rgba(253, 224, 71, ${(0.82 * pulse).toFixed(3)})`;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.arc(0, -h * 0.45, w * 0.66, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Crisp status badge above the Small Country Cabin
+    const labelText = cb.playerInside
+      ? '🔥 SAFE INSIDE CABIN!'
+      : urgent
+        ? '🏠 HIDE IN CABIN NOW!'
+        : '🏡 COZY CABIN HIDEOUT';
+    ctx.fillStyle = cb.playerInside
+      ? 'rgba(20, 83, 45, 0.94)'
+      : urgent
+        ? 'rgba(180, 83, 9, 0.95)'
+        : 'rgba(15, 23, 42, 0.85)';
+    this.roundRect(ctx, -84, -h - 38, 168, 22, 11);
+    ctx.fill();
+    ctx.strokeStyle = cb.playerInside ? '#86efac' : urgent ? '#fef08a' : 'rgba(251, 191, 36, 0.55)';
+    ctx.lineWidth = urgent ? 1.8 : 1.2;
+    ctx.stroke();
+    ctx.fillStyle = cb.playerInside ? '#dcfce7' : '#fef3c7';
+    ctx.font = '700 10px JetBrains Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(labelText, 0, -h - 27);
+
+    ctx.restore();
+  }
+
+  /** TOWN 2: Extreme Conditions Polar Whiteout Squall overlay & shelter banner! */
+  private drawExtremeSquallOverlay(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    cb: CabinHideoutState,
+    time: number
+  ): void {
+    ctx.save();
+    if (cb.squallIntensity > 0.04) {
+      // Fierce freezing whiteout gale across the screen (softened cozy tint if safe inside the cabin!)
+      const alpha = cb.playerInside ? cb.squallIntensity * 0.14 : cb.squallIntensity * 0.34;
+      ctx.fillStyle = `rgba(186, 230, 253, ${alpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = `rgba(240, 249, 255, ${(cb.squallIntensity * 0.55).toFixed(3)})`;
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 30; i++) {
+        const y = (i * 57 + time * 140) % h;
+        const x = (((time * (920 + i * 25) + i * 160) % (w + 360)) + (w + 360)) % (w + 360) - 180;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 150, y + 26);
+        ctx.stroke();
+      }
+    }
+
+    if (cb.squallPhase === 'warning' || cb.squallPhase === 'active') {
+      const bw = Math.min(480, w - 32);
+      const bx = (w - bw) * 0.5;
+      const by = Math.max(82, h * 0.13);
+      const pulse = 0.8 + 0.2 * Math.sin(time * 12);
+
+      ctx.fillStyle = cb.playerInside
+        ? 'rgba(20, 83, 45, 0.92)'
+        : cb.squallPhase === 'active'
+          ? 'rgba(153, 27, 27, 0.94)'
+          : 'rgba(146, 64, 14, 0.92)';
+      this.roundRect(ctx, bx, by, bw, 42, 13);
+      ctx.fill();
+      ctx.strokeStyle = cb.playerInside ? '#86efac' : `rgba(254, 240, 138, ${pulse.toFixed(3)})`;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 13px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const sec = Math.max(1, Math.ceil(cb.squallTimer));
+      const msg = cb.playerInside
+        ? `🔥 Cozy & Safe inside the Country Cabin! (${sec}s left)`
+        : cb.squallPhase === 'active'
+          ? `🥶 EXTREME STORM SQUALL (${sec}s)! Move into the Country Cabin →`
+          : `⚠️ EXTREME STORM IN ${sec}s! Shelter inside the Small Country Cabin →`;
+      ctx.fillText(msg, w * 0.5, by + 21);
+    }
+
     ctx.restore();
   }
 
@@ -739,7 +1104,7 @@ export class GameRenderer {
     time: number,
     act: 1 | 2 | 3 | 4
   ): void {
-    const { x, cols, colWidth, baseY, powder, packed, blueSnow, ice, salt } = ledge;
+    const { x, cols, colWidth, baseY, powder, packed, blueSnow, purpleSnow, ice, salt } = ledge;
     if (cols < 2) return;
 
     let maxD = 0;
@@ -747,16 +1112,18 @@ export class GameRenderer {
     let maxBaseY = -Infinity;
     let hasPacked = false;
     let hasBlue = false;
+    let hasPurple = false;
     let hasIce = false;
     let hasSalt = false;
     for (let i = 0; i < cols; i++) {
-      const d = powder[i] + packed[i] + blueSnow[i] + ice[i];
+      const d = powder[i] + packed[i] + blueSnow[i] + purpleSnow[i] + ice[i];
       if (d > maxD) maxD = d;
       const topY = baseY[i] - d;
       if (topY < minTopY) minTopY = topY;
       if (baseY[i] > maxBaseY) maxBaseY = baseY[i];
       if (packed[i] > 1.0) hasPacked = true;
       if (blueSnow[i] > 0.35) hasBlue = true;
+      if (purpleSnow[i] > 0.35) hasPurple = true;
       if (ice[i] > 0.5) hasIce = true;
       if (salt[i] > 0.05) hasSalt = true;
     }
@@ -904,6 +1271,78 @@ export class GameRenderer {
       }
     }
 
+    // 2c. VELVET PURPLE SNOW (Town 2 Country — ONLY the Broom (1) gently shaves it layer by layer!)
+    if (hasPurple) {
+      let pi = 0;
+      while (pi < cols) {
+        if (purpleSnow[pi] <= 0.35) {
+          pi++;
+          continue;
+        }
+        const segStart = pi;
+        while (pi < cols && purpleSnow[pi] > 0.35) pi++;
+        const segEnd = pi - 1;
+
+        ctx.beginPath();
+        for (let k = segStart; k <= segEnd; k++) {
+          const cx = x + (k + 0.5) * colWidth;
+          const topY = baseY[k] - (powder[k] + packed[k] + blueSnow[k] + purpleSnow[k]);
+          if (k === segStart) ctx.moveTo(cx, topY);
+          else ctx.lineTo(cx, topY);
+        }
+        for (let k = segEnd; k >= segStart; k--) {
+          const cx = x + (k + 0.5) * colWidth;
+          const botY = baseY[k] - (powder[k] + packed[k] + blueSnow[k]) + 1.8;
+          ctx.lineTo(cx, botY);
+        }
+        ctx.closePath();
+
+        const purpleGrad = ctx.createLinearGradient(0, minTopY - 4, 0, maxBaseY);
+        purpleGrad.addColorStop(0, '#f5e8ff');
+        purpleGrad.addColorStop(0.28, '#d8b4fe');
+        purpleGrad.addColorStop(0.68, '#a855f7');
+        purpleGrad.addColorStop(1, '#6b21a8');
+        ctx.fillStyle = purpleGrad;
+        ctx.fill();
+
+        // Creamy sculpted lavender top contour & velvety horizontal shaving strata
+        ctx.beginPath();
+        for (let k = segStart; k <= segEnd; k++) {
+          const cx = x + (k + 0.5) * colWidth;
+          const topY = baseY[k] - (powder[k] + packed[k] + blueSnow[k] + purpleSnow[k]);
+          if (k === segStart) ctx.moveTo(cx, topY);
+          else ctx.lineTo(cx, topY);
+        }
+        ctx.strokeStyle = 'rgba(250, 245, 255, 0.94)';
+        ctx.lineWidth = 2.2;
+        ctx.lineCap = 'round';
+        ctx.stroke();
+
+        // Soft velvety shaving layer lines inside deep purple snowbanks!
+        ctx.strokeStyle = 'rgba(243, 232, 255, 0.28)';
+        ctx.lineWidth = 1.2;
+        for (const layerOff of [14, 28, 44]) {
+          ctx.beginPath();
+          let started = false;
+          for (let k = segStart; k <= segEnd; k++) {
+            if (purpleSnow[k] < layerOff + 4) {
+              started = false;
+              continue;
+            }
+            const cx = x + (k + 0.5) * colWidth;
+            const ly = baseY[k] - (powder[k] + packed[k] + blueSnow[k] + purpleSnow[k]) + layerOff;
+            if (!started) {
+              ctx.moveTo(cx, ly);
+              started = true;
+            } else {
+              ctx.lineTo(cx, ly);
+            }
+          }
+          ctx.stroke();
+        }
+      }
+    }
+
     // 3. Glossy Translucent Cyan BLACK ICE Slab following curved top!
     if (hasIce) {
       let i = 0;
@@ -925,7 +1364,7 @@ export class GameRenderer {
         }
         for (let k = segEnd; k >= segStart; k--) {
           const cx = x + (k + 0.5) * colWidth;
-          const botY = baseY[k] - (powder[k] + packed[k] + blueSnow[k]) + 1.5;
+          const botY = baseY[k] - (powder[k] + packed[k] + blueSnow[k] + purpleSnow[k]) + 1.5;
           ctx.lineTo(cx, botY);
         }
         ctx.closePath();
@@ -1069,9 +1508,12 @@ export class GameRenderer {
     rc: RcPlowState,
     ledge: LedgeState,
     world: SnowWorld,
-    sprites: SpriteBank
+    sprites: SpriteBank,
+    cosmetics: PlayerCosmetics,
+    time: number
   ): void {
     const img = sprites.get('tool_rcplow');
+    const paint = getTruckPaintDef(cosmetics.equippedTruckPaint);
     const ly = world.getBaseYAtX(ledge, rc.x);
     const yLeft = world.getBaseYAtX(ledge, rc.x - 10);
     const yRight = world.getBaseYAtX(ledge, rc.x + 10);
@@ -1098,10 +1540,36 @@ export class GameRenderer {
     if (img) {
       const w = 64;
       const h = (img.naturalHeight / img.naturalWidth) * w;
+      ctx.save();
+      if (paint.rainbow) {
+        ctx.filter = `hue-rotate(${Math.round((time * 140) % 360)}deg) saturate(1.65)`;
+      } else if (paint.cssFilter !== 'none') {
+        ctx.filter = paint.cssFilter;
+      }
       ctx.drawImage(img, -w * 0.5, -h + 4, w, h);
+      ctx.restore();
     } else {
-      ctx.fillStyle = '#f97316';
+      ctx.fillStyle = paint.rainbow ? `hsl(${(time * 140) % 360}, 85%, 56%)` : paint.swatch;
       this.roundRect(ctx, -16, -20, 32, 16, 4);
+      ctx.fill();
+    }
+
+    // Mini custom topper on RC Plow too!
+    if (cosmetics.equippedTruckTopper === 'giant_crown') {
+      this.drawMiniCrown(ctx, 0, -34, 0.72);
+    } else if (cosmetics.equippedTruckTopper === 'reindeer_antlers') {
+      this.drawReindeerAntlers(ctx, 0, -34, 0.55);
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(26, -12, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (cosmetics.equippedTruckTopper === 'racing_flames') {
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.moveTo(-24, -14);
+      ctx.lineTo(-36 - Math.sin(time * 28) * 5, -18);
+      ctx.lineTo(-24, -8);
+      ctx.closePath();
       ctx.fill();
     }
 
@@ -1111,9 +1579,12 @@ export class GameRenderer {
   private drawPlowTruck(
     ctx: CanvasRenderingContext2D,
     truck: PlowTruckState,
-    sprites: SpriteBank
+    sprites: SpriteBank,
+    cosmetics: PlayerCosmetics,
+    time: number
   ): void {
     const img = sprites.get('plow_truck');
+    const paint = getTruckPaintDef(cosmetics.equippedTruckPaint);
     ctx.save();
     ctx.translate(truck.x, truck.y);
 
@@ -1138,13 +1609,164 @@ export class GameRenderer {
     if (img) {
       const w = 210;
       const h = (img.naturalHeight / img.naturalWidth) * w;
+      ctx.save();
+      if (paint.rainbow) {
+        ctx.filter = `hue-rotate(${Math.round((time * 150) % 360)}deg) saturate(1.7)`;
+      } else if (paint.cssFilter !== 'none') {
+        ctx.filter = paint.cssFilter;
+      }
       ctx.drawImage(img, -w * 0.48, -h + 6, w, h);
+      ctx.restore();
     } else {
-      ctx.fillStyle = '#f59e0b';
+      ctx.fillStyle = paint.rainbow ? `hsl(${(time * 150) % 360}, 85%, 56%)` : paint.swatch;
       this.roundRect(ctx, -64, -50, 130, 44, 8);
       ctx.fill();
     }
 
+    // Custom Racing Stripe along the truck door matching chosen Paint Wrap!
+    if (cosmetics.equippedTruckPaint !== 'classic') {
+      ctx.fillStyle = paint.rainbow ? `hsl(${(time * 180 + 90) % 360}, 95%, 65%)` : paint.stripe;
+      ctx.globalAlpha = 0.85;
+      this.roundRect(ctx, -78, -36, 98, 5, 2.5);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    // Custom Truck Roof Topper / Accessories!
+    if (cosmetics.equippedTruckTopper === 'reindeer_antlers') {
+      this.drawReindeerAntlers(ctx, 22, -82, 1.15);
+      // Glowing Rudolph Red Nose on the plow grille!
+      const noseGlow = ctx.createRadialGradient(84, -34, 2, 84, -34, 16);
+      noseGlow.addColorStop(0, 'rgba(239, 68, 68, 0.95)');
+      noseGlow.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = noseGlow;
+      ctx.beginPath();
+      ctx.arc(84, -34, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(84, -34, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (cosmetics.equippedTruckTopper === 'giant_crown') {
+      this.drawMiniCrown(ctx, 20, -82, 1.45);
+    } else if (cosmetics.equippedTruckTopper === 'racing_flames') {
+      // Animated racing exhaust flames + checkered flag on cab!
+      for (let f = 0; f < 3; f++) {
+        const flen = 28 + Math.sin(time * 32 + f * 2) * 12;
+        ctx.fillStyle = f === 0 ? '#ef4444' : f === 1 ? '#f97316' : '#fef08a';
+        ctx.beginPath();
+        ctx.moveTo(-88, -36 + f * 4);
+        ctx.lineTo(-88 - flen, -32 + f * 2);
+        ctx.lineTo(-88, -22 + f * 3);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-12, -74);
+      ctx.lineTo(-12, -108);
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.moveTo(-12, -108);
+      ctx.lineTo(-42, -100 + Math.sin(time * 18) * 4);
+      ctx.lineTo(-12, -91);
+      ctx.closePath();
+      ctx.fill();
+    } else if (cosmetics.equippedTruckTopper === 'shooting_star') {
+      for (let s = 0; s < 5; s++) {
+        const sx = -96 - s * 22 + Math.sin(time * 12 + s) * 4;
+        const sy = -44 + Math.cos(time * 10 + s * 1.4) * 14;
+        this.drawFivePointStar(ctx, sx, sy, 7.5 - s * 0.9, `hsl(${(time * 220 + s * 60) % 360}, 95%, 68%)`, time * 4 + s);
+      }
+    }
+
+    // Personalized Custom Truck Nameplate painted right on the truck side!
+    if (cosmetics.truckName) {
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+      this.roundRect(ctx, -84, -64, 108, 20, 6);
+      ctx.fill();
+      ctx.strokeStyle = paint.rainbow ? `hsl(${(time * 160) % 360}, 95%, 65%)` : paint.stripe;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.font = '800 10px JetBrains Mono, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cosmetics.truckName, -30, -54);
+    }
+
+    ctx.restore();
+  }
+
+  private drawMiniCrown(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.fillStyle = '#fbbf24';
+    ctx.strokeStyle = '#92400e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-12, 4);
+    ctx.lineTo(-14, -10);
+    ctx.lineTo(-5, -2);
+    ctx.lineTo(0, -14);
+    ctx.lineTo(5, -2);
+    ctx.lineTo(14, -10);
+    ctx.lineTo(12, 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(0, -1, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private drawReindeerAntlers(ctx: CanvasRenderingContext2D, x: number, y: number, scale: number): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+    ctx.strokeStyle = '#92400e';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(side * 6, 4);
+      ctx.lineTo(side * 16, -16);
+      ctx.lineTo(side * 24, -22);
+      ctx.moveTo(side * 12, -8);
+      ctx.lineTo(side * 6, -18);
+      ctx.moveTo(side * 16, -16);
+      ctx.lineTo(side * 14, -26);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawFivePointStar(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    r: number,
+    fill: string,
+    rot: number
+  ): void {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rot);
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const rad = i % 2 === 0 ? r : r * 0.44;
+      const a = (i * Math.PI) / 5 - Math.PI * 0.5;
+      if (i === 0) ctx.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      else ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+    }
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   }
 
@@ -2320,6 +2942,63 @@ export class GameRenderer {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
         ctx.fill();
+      } else if (p.kind === 'purple_snow' || p.kind === 'purple_shaving') {
+        ctx.fillStyle = 'rgba(192, 132, 252, 0.5)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = p.kind === 'purple_shaving' ? 'rgba(243, 232, 255, 0.96)' : 'rgba(216, 180, 254, 0.94)';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (p.kind === 'star_trail' || p.kind === 'rainbow_star') {
+        ctx.save();
+        ctx.globalAlpha = p.alpha;
+        const fill =
+          p.kind === 'rainbow_star'
+            ? `hsl(${Math.round((p.wobblePhase * 75) % 360)}, 95%, 68%)`
+            : '#fde047';
+        this.drawFivePointStar(ctx, p.x, p.y, p.size, fill, p.wobblePhase * 0.7);
+        ctx.restore();
+      } else if (p.kind === 'heart_trail') {
+        ctx.save();
+        ctx.globalAlpha = p.alpha;
+        ctx.translate(p.x, p.y);
+        const s = p.size * 0.75;
+        ctx.fillStyle = '#f472b6';
+        ctx.beginPath();
+        ctx.moveTo(0, s * 0.7);
+        ctx.bezierCurveTo(-s * 1.4, -s * 0.2, -s * 0.8, -s * 1.3, 0, -s * 0.45);
+        ctx.bezierCurveTo(s * 0.8, -s * 1.3, s * 1.4, -s * 0.2, 0, s * 0.7);
+        ctx.fill();
+        ctx.restore();
+      } else if (p.kind === 'crystal_trail') {
+        ctx.save();
+        ctx.globalAlpha = p.alpha;
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.wobblePhase * 0.6);
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 1.6;
+        for (let arm = 0; arm < 3; arm++) {
+          ctx.rotate(Math.PI / 3);
+          ctx.beginPath();
+          ctx.moveTo(-p.size, 0);
+          ctx.lineTo(p.size, 0);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else if (p.kind === 'ember_trail') {
+        ctx.save();
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = '#fb923c';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * 0.78, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * 0.36, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       } else if (p.kind === 'spray' || p.kind === 'clump') {
         ctx.fillStyle = p.kind === 'clump' ? 'rgba(226, 238, 250, 0.95)' : 'rgba(248, 250, 252, 0.92)';
         ctx.beginPath();
@@ -2418,7 +3097,7 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  /** Crisp illustrated tool sprite directly at cursor — faces RIGHT when traveling right, LEFT when traveling left! */
+  /** Crisp illustrated tool sprite directly at cursor — personalized handle color, charms & direction! */
   private drawCursor(
     ctx: CanvasRenderingContext2D,
     pointer: PointerState,
@@ -2427,9 +3106,11 @@ export class GameRenderer {
     time: number,
     invulnTimer: number,
     thermalCooldown: number,
-    saltReloadTimer: number
+    saltReloadTimer: number,
+    cosmetics: PlayerCosmetics
   ): void {
     const img = sprites.get(TOOL_SPRITE_MAP[toolId]);
+    const handle = getToolHandleDef(cosmetics.equippedHandle);
     const isOff =
       (toolId === 'thermal' && thermalCooldown > 0) ||
       (toolId === 'salt' && saltReloadTimer > 0);
@@ -2470,14 +3151,99 @@ export class GameRenderer {
     }
 
     const size = toolId === 'rcplow' ? 50 : 48;
+    const handleColor = handle.rainbow ? `hsl(${Math.round((time * 160) % 360)}, 92%, 60%)` : handle.swatch;
+
     if (img) {
       const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
       const dw = aspect >= 1 ? size : size * aspect;
       const dh = aspect >= 1 ? size / aspect : size;
       const ox = toolId === 'rcplow' ? -dw * 0.5 : -dw * 0.34;
       const oy = toolId === 'rcplow' ? -dh * 0.5 : -dh * 0.62;
+      ctx.save();
+      if (handle.rainbow) {
+        ctx.filter = `hue-rotate(${Math.round((time * 160) % 360)}deg) saturate(1.55)`;
+      } else if (handle.cssFilter !== 'none') {
+        ctx.filter = handle.cssFilter;
+      }
       ctx.drawImage(img, ox, oy, dw, dh);
+      ctx.restore();
     }
+
+    // Vibrant Custom Colored Handle Grip & Accent Band visible on EVERY tool!
+    if (cosmetics.equippedHandle !== 'classic') {
+      ctx.save();
+      if (toolId === 'rake' || toolId === 'shovel' || toolId === 'pick') {
+        // Diagonal ergonomic wrapped handle grip along the tool shaft!
+        ctx.strokeStyle = handleColor;
+        ctx.lineWidth = 5.5;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(4, -8);
+        ctx.lineTo(18, -22);
+        ctx.stroke();
+        ctx.fillStyle = handle.accent;
+        ctx.beginPath();
+        ctx.arc(19, -23, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (toolId !== 'rcplow') {
+        // Colored grip stripe on Salt Shaker / Blower / Heater handle
+        ctx.strokeStyle = handleColor;
+        ctx.lineWidth = 4.6;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(6, -2);
+        ctx.lineTo(16, -12);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Custom Tool Charm perched playfully near the handle!
+    if (cosmetics.equippedCharm === 'tiny_crown') {
+      this.drawMiniCrown(ctx, 14, -27, 0.58);
+    } else if (cosmetics.equippedCharm === 'ribbon_bow') {
+      ctx.fillStyle = '#f43f5e';
+      ctx.beginPath();
+      ctx.moveTo(12, -16);
+      ctx.lineTo(4, -22);
+      ctx.lineTo(6, -12);
+      ctx.closePath();
+      ctx.moveTo(12, -16);
+      ctx.lineTo(20, -21);
+      ctx.lineTo(18, -11);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#fda4af';
+      ctx.beginPath();
+      ctx.arc(12, -16, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (cosmetics.equippedCharm === 'jingle_bell') {
+      const swing = Math.sin(time * 12) * 2.5;
+      ctx.fillStyle = '#fbbf24';
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(14 + swing, -12, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(11 + swing, -11, 6, 1.5);
+    } else if (cosmetics.equippedCharm === 'lightning_crest') {
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(16, -31);
+      ctx.lineTo(10, -20);
+      ctx.lineTo(15, -20);
+      ctx.lineTo(11, -11);
+      ctx.lineTo(20, -22);
+      ctx.lineTo(15, -22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
     ctx.restore();
 
     // Small unobtrusive status label right under tool ONLY when cooling down or loading salt

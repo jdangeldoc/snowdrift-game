@@ -2,8 +2,28 @@ import './styles.css';
 import { GameEngine } from './game/engine';
 import { getTodayDateKey, LEVELS } from './game/levels';
 import { TOOLS } from './game/tools';
-import { SNOWGLOBES, VILLAGE_UPGRADES } from './game/village';
-import type { HudSnapshot, LevelDef, ShiftSummary, VillageUpgradeId } from './game/types';
+import {
+  getToolHandleDef,
+  getTruckPaintDef,
+  SNOWGLOBES,
+  TOOL_CHARMS,
+  TOOL_HANDLES,
+  TOOL_TRAILS,
+  TRUCK_PAINTS,
+  TRUCK_TOPPERS,
+  VILLAGE_UPGRADES,
+} from './game/village';
+import type {
+  HudSnapshot,
+  LevelDef,
+  ShiftSummary,
+  ToolCharmId,
+  ToolHandleId,
+  ToolTrailId,
+  TruckPaintId,
+  TruckTopperId,
+  VillageUpgradeId,
+} from './game/types';
 import type { BonusHudInfo } from './game/bonus/bonusTypes';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -442,7 +462,26 @@ function startInteractiveSnowglobe(canvasEl: HTMLCanvasElement, globeId: string)
   globeRafId = requestAnimationFrame(tick);
 }
 
-function openVillageModal(tab: 'upgrades' | 'globes' = 'upgrades', selectedGlobeId?: string): void {
+function syncDockCosmetics(): void {
+  const handle = getToolHandleDef(engine.progress.cosmetics.equippedHandle);
+  const paint = getTruckPaintDef(engine.progress.cosmetics.equippedTruckPaint);
+  for (const tool of TOOLS) {
+    const btn = toolButtons.get(tool.id);
+    if (!btn) continue;
+    const img = btn.querySelector<HTMLImageElement>('.tool-sprite');
+    if (img) {
+      img.style.filter = handle.cssFilter === 'none' ? '' : handle.cssFilter;
+    }
+    btn.style.setProperty('--handle-swatch', handle.id === 'classic' ? '' : handle.swatch);
+    btn.classList.toggle('custom-handle', handle.id !== 'classic');
+  }
+  const plowImg = btnPlowTruck.querySelector<HTMLImageElement>('.plow-sprite');
+  if (plowImg) {
+    plowImg.style.filter = paint.cssFilter === 'none' ? '' : paint.cssFilter;
+  }
+}
+
+function openVillageModal(tab: 'upgrades' | 'customize' | 'globes' = 'upgrades', selectedGlobeId?: string): void {
   if (globeRafId) {
     cancelAnimationFrame(globeRafId);
     globeRafId = 0;
@@ -453,6 +492,7 @@ function openVillageModal(tab: 'upgrades' | 'globes' = 'upgrades', selectedGlobe
   const bank = Math.round(engine.progress.bankWarmth);
   const ownedGlobes = engine.progress.snowglobes;
   const activeGlobe = selectedGlobeId ?? ownedGlobes[0] ?? SNOWGLOBES[0].id;
+  const cos = engine.progress.cosmetics;
 
   const upgradesHtml = VILLAGE_UPGRADES.map((u) => {
     const owned = engine.hasUpgrade(u.id);
@@ -474,6 +514,114 @@ function openVillageModal(tab: 'upgrades' | 'globes' = 'upgrades', selectedGlobe
     `;
   }).join('');
 
+  const handlesHtml = TOOL_HANDLES.map((h) => {
+    const owned = cos.ownedHandles.includes(h.id);
+    const equipped = cos.equippedHandle === h.id;
+    const canAfford = bank >= h.cost;
+    return `
+      <button class="swatch-card ${equipped ? 'equipped' : ''} ${owned ? 'owned' : ''}" data-handle-id="${h.id}" data-cost="${h.cost}" ${
+        !owned && !canAfford ? 'disabled' : ''
+      }>
+        <span class="swatch-dot" style="background:${h.swatch};"></span>
+        <span class="swatch-name">${h.name}</span>
+        <span class="swatch-price">${equipped ? '✓ Equipped' : owned ? 'Equip' : `🔥 ${h.cost.toLocaleString()}`}</span>
+      </button>
+    `;
+  }).join('');
+
+  const trailsHtml = TOOL_TRAILS.map((t) => {
+    const owned = cos.ownedTrails.includes(t.id);
+    const equipped = cos.equippedTrail === t.id;
+    const canAfford = bank >= t.cost;
+    return `
+      <button class="cosmetic-card ${equipped ? 'equipped' : ''} ${owned ? 'owned' : ''}" data-trail-id="${t.id}" data-cost="${t.cost}" ${
+        !owned && !canAfford ? 'disabled' : ''
+      }>
+        <div class="level-card-top">
+          <span class="level-card-title">${t.icon} ${t.name}</span>
+          <span class="swatch-price">${equipped ? '✓ Equipped' : owned ? 'Equip' : `🔥 ${t.cost.toLocaleString()}`}</span>
+        </div>
+        <div class="level-card-desc">${t.summary}</div>
+      </button>
+    `;
+  }).join('');
+
+  const charmsHtml = TOOL_CHARMS.map((ch) => {
+    const owned = cos.ownedCharms.includes(ch.id);
+    const equipped = cos.equippedCharm === ch.id;
+    const canAfford = bank >= ch.cost;
+    return `
+      <button class="cosmetic-card ${equipped ? 'equipped' : ''} ${owned ? 'owned' : ''}" data-charm-id="${ch.id}" data-cost="${ch.cost}" ${
+        !owned && !canAfford ? 'disabled' : ''
+      }>
+        <div class="level-card-top">
+          <span class="level-card-title">${ch.icon} ${ch.name}</span>
+          <span class="swatch-price">${equipped ? '✓ Equipped' : owned ? 'Equip' : `🔥 ${ch.cost.toLocaleString()}`}</span>
+        </div>
+        <div class="level-card-desc">${ch.summary}</div>
+      </button>
+    `;
+  }).join('');
+
+  const truckPaintsHtml = TRUCK_PAINTS.map((p) => {
+    const owned = cos.ownedTruckPaints.includes(p.id);
+    const equipped = cos.equippedTruckPaint === p.id;
+    const canAfford = bank >= p.cost;
+    return `
+      <button class="swatch-card ${equipped ? 'equipped' : ''} ${owned ? 'owned' : ''}" data-truck-paint-id="${p.id}" data-cost="${p.cost}" ${
+        !owned && !canAfford ? 'disabled' : ''
+      }>
+        <span class="swatch-dot" style="background:${p.swatch};"></span>
+        <span class="swatch-name">${p.icon} ${p.name}</span>
+        <span class="swatch-price">${equipped ? '✓ Equipped' : owned ? 'Equip' : `🔥 ${p.cost.toLocaleString()}`}</span>
+      </button>
+    `;
+  }).join('');
+
+  const truckToppersHtml = TRUCK_TOPPERS.map((tp) => {
+    const owned = cos.ownedTruckToppers.includes(tp.id);
+    const equipped = cos.equippedTruckTopper === tp.id;
+    const canAfford = bank >= tp.cost;
+    return `
+      <button class="cosmetic-card ${equipped ? 'equipped' : ''} ${owned ? 'owned' : ''}" data-truck-topper-id="${tp.id}" data-cost="${tp.cost}" ${
+        !owned && !canAfford ? 'disabled' : ''
+      }>
+        <div class="level-card-top">
+          <span class="level-card-title">${tp.icon} ${tp.name}</span>
+          <span class="swatch-price">${equipped ? '✓ Equipped' : owned ? 'Equip' : `🔥 ${tp.cost.toLocaleString()}`}</span>
+        </div>
+        <div class="level-card-desc">${tp.summary}</div>
+      </button>
+    `;
+  }).join('');
+
+  const customizeHtml = `
+    <div class="customize-section">
+      <div class="customize-heading">🎨 Colored Tool Handles (Shovels, Brooms & ALL 7 Tools!)</div>
+      <div class="swatch-grid">${handlesHtml}</div>
+    </div>
+    <div class="customize-section">
+      <div class="customize-heading">⭐ Floating Tool Magic Trails (Stars, Hearts & Sparkles!)</div>
+      <div class="cosmetic-grid">${trailsHtml}</div>
+    </div>
+    <div class="customize-section">
+      <div class="customize-heading">👑 Tool Charms & Toppers</div>
+      <div class="cosmetic-grid">${charmsHtml}</div>
+    </div>
+    <div class="customize-section">
+      <div class="customize-heading">🚜 Personalize Your Heavy Plow & Mini RC Trucks!</div>
+      <div class="truck-name-row">
+        <label class="truck-name-label" for="truck-name-input">🏷️ Custom Truck Nameplate (painted right on your Plow Truck!):</label>
+        <div class="truck-name-controls">
+          <input id="truck-name-input" class="truck-name-input" type="text" maxlength="14" placeholder="e.g. SNOW KING" value="${cos.truckName.replace(/"/g, '&quot;')}" />
+          <button id="btn-save-truck-name" class="btn-secondary" style="height:34px; padding:0 14px;">Save Name</button>
+        </div>
+      </div>
+      <div class="swatch-grid" style="margin-top:10px;">${truckPaintsHtml}</div>
+      <div class="cosmetic-grid" style="margin-top:10px;">${truckToppersHtml}</div>
+    </div>
+  `;
+
   const globesHtml = SNOWGLOBES.map((g) => {
     const unlocked = ownedGlobes.includes(g.id);
     const selected = g.id === activeGlobe;
@@ -491,8 +639,8 @@ function openVillageModal(tab: 'upgrades' | 'globes' = 'upgrades', selectedGlobe
   modalCard.innerHTML = `
     <div class="modal-header">
       <div>
-        <div class="modal-title">🏡 Cozy Snowbound Village & Trophy Lodge</div>
-        <div class="modal-sub">Spend earned Warmth Points to restore village landmarks, upgrade your hand tools & inspect your shakeable Snowglobes!</div>
+        <div class="modal-title">🏡 Cozy Snowbound Village & Personalize Shop</div>
+        <div class="modal-sub">Spend earned Warmth Points on Village Upgrades, Colored Tool Handles, Floating Star Trails, Custom Plow Trucks & Snowglobes!</div>
       </div>
       <div style="display:flex; align-items:center; gap:8px;">
         <span class="bank-pill">🔥 ${bank.toLocaleString()}</span>
@@ -501,20 +649,23 @@ function openVillageModal(tab: 'upgrades' | 'globes' = 'upgrades', selectedGlobe
     </div>
 
     <div class="village-tabs">
-      <button id="tab-upgrades" class="village-tab ${tab === 'upgrades' ? 'active' : ''}">🏡 Village & Tool Upgrades (${engine.progress.upgrades.length}/${VILLAGE_UPGRADES.length})</button>
-      <button id="tab-globes" class="village-tab ${tab === 'globes' ? 'active' : ''}">🔮 Snowglobe Shelf (${ownedGlobes.length}/${SNOWGLOBES.length})</button>
+      <button id="tab-upgrades" class="village-tab ${tab === 'upgrades' ? 'active' : ''}">🏡 Upgrades (${engine.progress.upgrades.length}/${VILLAGE_UPGRADES.length})</button>
+      <button id="tab-customize" class="village-tab ${tab === 'customize' ? 'active' : ''}">🎨 Customize Tools & Trucks</button>
+      <button id="tab-globes" class="village-tab ${tab === 'globes' ? 'active' : ''}">🔮 Snowglobes (${ownedGlobes.length}/${SNOWGLOBES.length})</button>
     </div>
 
     ${
       tab === 'upgrades'
         ? `<div class="upgrade-grid">${upgradesHtml}</div>`
-        : `
-          <div class="globe-stage">
-            <canvas id="snowglobe-canvas" width="200" height="200"></canvas>
-            <div class="modal-sub" style="margin-top:0;">Click or drag the Snowglobe to shake it! Select any unlocked globe below:</div>
-          </div>
-          <div class="snowglobe-grid">${globesHtml}</div>
-        `
+        : tab === 'customize'
+          ? customizeHtml
+          : `
+            <div class="globe-stage">
+              <canvas id="snowglobe-canvas" width="200" height="200"></canvas>
+              <div class="modal-sub" style="margin-top:0;">Click or drag the Snowglobe to shake it! Select any unlocked globe below:</div>
+            </div>
+            <div class="snowglobe-grid">${globesHtml}</div>
+          `
     }
 
     <div class="modal-actions">
@@ -525,6 +676,7 @@ function openVillageModal(tab: 'upgrades' | 'globes' = 'upgrades', selectedGlobe
   modalCard.querySelector('#modal-close')?.addEventListener('click', closeModal);
   modalCard.querySelector('#modal-resume')?.addEventListener('click', closeModal);
   modalCard.querySelector('#tab-upgrades')?.addEventListener('click', () => openVillageModal('upgrades'));
+  modalCard.querySelector('#tab-customize')?.addEventListener('click', () => openVillageModal('customize'));
   modalCard.querySelector('#tab-globes')?.addEventListener('click', () => openVillageModal('globes', activeGlobe));
 
   modalCard.querySelectorAll<HTMLButtonElement>('.upgrade-buy-btn').forEach((btn) => {
@@ -536,6 +688,80 @@ function openVillageModal(tab: 'upgrades' | 'globes' = 'upgrades', selectedGlobe
         openVillageModal('upgrades');
       }
     });
+  });
+
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-handle-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.handleId as ToolHandleId;
+      const cost = Number(btn.dataset.cost ?? 0);
+      const res = engine.buyOrEquipHandle(id, cost);
+      if (res !== 'cant_afford') {
+        syncDockCosmetics();
+        showToast(res === 'bought' ? '🎨 New Tool Handle Color unlocked & equipped across ALL 7 tools!' : '🎨 Tool Handle Color equipped!');
+        openVillageModal('customize');
+      }
+    });
+  });
+
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-trail-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.trailId as ToolTrailId;
+      const cost = Number(btn.dataset.cost ?? 0);
+      const res = engine.buyOrEquipTrail(id, cost);
+      if (res !== 'cant_afford') {
+        showToast(res === 'bought' ? '⭐ New Magic Tool Trail unlocked & equipped!' : '⭐ Tool Trail equipped!');
+        openVillageModal('customize');
+      }
+    });
+  });
+
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-charm-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.charmId as ToolCharmId;
+      const cost = Number(btn.dataset.cost ?? 0);
+      const res = engine.buyOrEquipCharm(id, cost);
+      if (res !== 'cant_afford') {
+        showToast(res === 'bought' ? '👑 New Tool Charm unlocked & attached!' : '👑 Tool Charm equipped!');
+        openVillageModal('customize');
+      }
+    });
+  });
+
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-truck-paint-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.truckPaintId as TruckPaintId;
+      const cost = Number(btn.dataset.cost ?? 0);
+      const res = engine.buyOrEquipTruckPaint(id, cost);
+      if (res !== 'cant_afford') {
+        syncDockCosmetics();
+        showToast(res === 'bought' ? '🚜 New Truck Paint Wrap unlocked & equipped on Heavy Plow & RC Plows!' : '🚜 Truck Paint equipped!');
+        openVillageModal('customize');
+      }
+    });
+  });
+
+  modalCard.querySelectorAll<HTMLButtonElement>('[data-truck-topper-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.truckTopperId as TruckTopperId;
+      const cost = Number(btn.dataset.cost ?? 0);
+      const res = engine.buyOrEquipTruckTopper(id, cost);
+      if (res !== 'cant_afford') {
+        showToast(res === 'bought' ? '🦌 New Truck Topper mounted on your Plow Trucks!' : '🦌 Truck Topper equipped!');
+        openVillageModal('customize');
+      }
+    });
+  });
+
+  const saveNameBtn = modalCard.querySelector<HTMLButtonElement>('#btn-save-truck-name');
+  const nameInput = modalCard.querySelector<HTMLInputElement>('#truck-name-input');
+  saveNameBtn?.addEventListener('click', () => {
+    if (!nameInput) return;
+    engine.setTruckName(nameInput.value);
+    showToast(
+      engine.progress.cosmetics.truckName
+        ? `🏷️ Truck Nameplate painted: "${engine.progress.cosmetics.truckName}"!`
+        : '🏷️ Truck Nameplate cleared.'
+    );
   });
 
   modalCard.querySelectorAll<HTMLButtonElement>('.globe-card').forEach((btn) => {
@@ -557,16 +783,18 @@ function openLevelSelect(): void {
   engine.paused = true;
   modalOverlay.classList.remove('hidden');
 
-  const cardsHtml = LEVELS.map((lvl, idx) => {
+  const renderLevelCard = (lvl: LevelDef, idx: number) => {
     const done = engine.progress.completedLevels.includes(lvl.id);
     const best = engine.progress.bestScores[lvl.id];
     const stars = engine.progress.bestStars[lvl.id] ?? (done ? 1 : 0);
     const hasSecret = engine.progress.secretsFound.includes(lvl.id);
     const isCurrent = idx === engine.levelIndex && !engine.activeBonus;
     const starText = '★'.repeat(stars) + '☆'.repeat(Math.max(0, 3 - stars));
+    const tagClass = lvl.town === 2 ? 'act-town2' : `act-${lvl.act}`;
+    const tagLabel = lvl.town === 2 ? `TOWN 2 • ${lvl.actName}` : `ACT ${lvl.act} • ${lvl.actName}`;
     return `
-      <button class="level-card ${isCurrent ? 'current' : ''}" data-level-idx="${idx}">
-        <span class="act-tag act-${lvl.act}">ACT ${lvl.act} • ${lvl.actName}</span>
+      <button class="level-card ${isCurrent ? 'current' : ''} ${lvl.town === 2 ? 'town2-card' : ''}" data-level-idx="${idx}">
+        <span class="act-tag ${tagClass}">${tagLabel}</span>
         <div class="level-card-top">
           <span class="level-card-title">${lvl.id}. ${lvl.name}</span>
           <span class="level-stars">${done ? starText : ''}${hasSecret ? ' 🔑' : ''}</span>
@@ -574,7 +802,17 @@ function openLevelSelect(): void {
         <div class="level-card-desc">${lvl.subtitle}${best ? ` • Best: ${Math.round(best).toLocaleString()}` : ''}</div>
       </button>
     `;
-  }).join('');
+  };
+
+  const town2CardsHtml = LEVELS.map((lvl, idx) => ({ lvl, idx }))
+    .filter((x) => x.lvl.town === 2)
+    .map((x) => renderLevelCard(x.lvl, x.idx))
+    .join('');
+
+  const town1CardsHtml = LEVELS.map((lvl, idx) => ({ lvl, idx }))
+    .filter((x) => x.lvl.town !== 2)
+    .map((x) => renderLevelCard(x.lvl, x.idx))
+    .join('');
 
   const todayKey = getTodayDateKey();
   const dailyBest = engine.progress.dailyBestScores[todayKey] ?? 0;
@@ -582,13 +820,16 @@ function openLevelSelect(): void {
   modalCard.innerHTML = `
     <div class="modal-header">
       <div>
-        <div class="modal-title">❄ 16-Level Campaign, Daily Blizzard & Winter Arcade</div>
-        <div class="modal-sub">Play any shift across 4 Atmospheric Acts, tackle today's Daily Blizzard seed, or jump into 7 wild winter side games!</div>
+        <div class="modal-title">❄ Two Towns (20 Levels), Daily Blizzard & 7 Winter Side Games</div>
+        <div class="modal-sub">Explore <strong>Town 2: Piney Creek Country</strong> (Pond, Cabin Hideout & Deep Velvet Purple Snow!) or play all 16 levels of <strong>Town 1: Alpine Village</strong>!</div>
       </div>
       <button id="modal-close" class="icon-btn" title="Close">✕</button>
     </div>
 
-    <button class="daily-card" id="launch-daily">
+    <div class="bonus-section-label town2-label">🏡 NEW TOWN 2 — Piney Creek Country (Pond, Cabin Hideout & Purple Snow!)</div>
+    <div class="level-grid">${town2CardsHtml}</div>
+
+    <button class="daily-card" id="launch-daily" style="margin-top:14px;">
       <div class="level-card-top">
         <span class="level-card-title">📅 Daily Blizzard Challenge (${todayKey})</span>
         <span class="level-badge">${dailyBest > 0 ? `Best: ${dailyBest.toLocaleString()}` : '2x Village Warmth!'}</span>
@@ -628,8 +869,8 @@ function openLevelSelect(): void {
       </button>
     </div>
 
-    <div class="bonus-section-label">Snow-Clearing Campaign (16 Levels • 4 Acts)</div>
-    <div class="level-grid">${cardsHtml}</div>
+    <div class="bonus-section-label">🏔️ TOWN 1 — Alpine Village Campaign (Levels 1–16 • 4 Acts)</div>
+    <div class="level-grid">${town1CardsHtml}</div>
     <div class="modal-actions">
       <button id="modal-resume" class="btn-secondary">Resume</button>
     </div>
@@ -798,7 +1039,7 @@ function openShiftEndModal(
                 : isAct3End
                   ? '<button id="end-next" class="btn-secondary">Skip to Act IV</button><button id="end-bonus-train" class="btn-primary">🚂 Play Blizzard Express!</button>'
                   : isFinale
-                    ? '<button id="end-bonus-finale" class="btn-primary">✈️ Play Plane & Ski Finale!</button>'
+                    ? '<button id="end-next" class="btn-secondary">🏡 Enter Town 2: Country!</button><button id="end-bonus-finale" class="btn-primary">✈️ Play Plane & Ski Finale!</button>'
                     : won && hasNext
                       ? '<button id="end-next" class="btn-primary">Next Shift →</button>'
                       : ''
@@ -997,6 +1238,8 @@ btnPlowTruck.addEventListener('click', () => {
 });
 
 window.addEventListener('keydown', (e) => {
+  const target = e.target as HTMLElement | null;
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
   if (e.key.toLowerCase() === 'm') {
     engine.audio.unlockFromGesture();
     engine.audio.setMuted(!engine.audio.muted);
@@ -1014,5 +1257,6 @@ modalOverlay.addEventListener('click', (e) => {
   }
 });
 
+syncDockCosmetics();
 engine.start();
 showToast('Sweep across the drift — click anywhere to activate crisp snow & blizzard audio!');

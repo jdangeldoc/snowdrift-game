@@ -8,7 +8,7 @@ export const TOOLS: ToolDef[] = [
     sprite: './sprites/tool_rake.png',
     key: '1',
     unlockLevel: 1,
-    description: 'Clears SNOW smoothly, opens Secret Caves & finishes Level 8!',
+    description: 'Clears SNOW smoothly, gently shaves Velvet Purple Snow layer-by-layer & opens Secret Caves!',
     radius: 56,
     color: '#e2e8f0',
   },
@@ -95,6 +95,7 @@ export interface ToolStepResult {
   snowRemoved: number;
   iceHit: boolean;
   blueSnowBlocked: boolean;
+  purpleSnowBlocked: boolean;
   iceShattered: number;
   iceMelted: number;
   saltSprinkled: boolean;
@@ -120,6 +121,7 @@ export function applyTool(
     snowRemoved: 0,
     iceHit: false,
     blueSnowBlocked: false,
+    purpleSnowBlocked: false,
     iceShattered: 0,
     iceMelted: 0,
     saltSprinkled: false,
@@ -278,6 +280,24 @@ export function applyTool(
           }
         }
 
+        // Velvet Purple Snow: ONLY the Broom (1) can gently shave it layer-by-layer!
+        if (toolId !== 'rake' && ledge.purpleSnow[i] > 0.5) {
+          result.purpleSnowBlocked = true;
+          if (Math.random() < 0.12 / steps) {
+            world.spawnParticle(
+              cx,
+              surfaceY - 2,
+              (Math.random() - 0.5) * 50,
+              -28 - Math.random() * 35,
+              2.8,
+              'purple_shaving',
+              0.45,
+              0,
+              0.4
+            );
+          }
+        }
+
         if (toolId === 'rake') {
           if (ledge.ice[i] > 0.6) {
             result.iceHit = true;
@@ -295,6 +315,30 @@ export function applyTool(
               );
             }
             continue;
+          }
+
+          // Satisfying gentle shaving of Velvet Purple Snow (peels off a thin creamy layer each pass!)
+          let shavedPurple = 0;
+          if (ledge.purpleSnow[i] > 0.05) {
+            shavedPurple = Math.min(
+              ledge.purpleSnow[i],
+              (3.1 + speedNorm * 2.5) * falloff * boost * (1 / Math.max(1, steps * 0.55))
+            );
+            ledge.purpleSnow[i] -= shavedPurple;
+            result.snowRemoved += shavedPurple * 1.15;
+            if (shavedPurple > 0.12 && Math.random() < 0.52 / steps + 0.18) {
+              world.spawnParticle(
+                cx,
+                surfaceY + 1,
+                pointer.vx * 0.42 + dirX * (62 + Math.random() * 88),
+                -58 - Math.random() * 82 + pointer.vy * 0.12,
+                2.8 + Math.random() * 2.6,
+                'purple_shaving',
+                1.25 + Math.random() * 0.55,
+                0,
+                0.55
+              );
+            }
           }
 
           const takePowder = Math.min(

@@ -44,6 +44,7 @@ export interface LedgeState {
   powder: Float32Array;
   packed: Float32Array;
   blueSnow: Float32Array;
+  purpleSnow: Float32Array;
   ice: Float32Array;
   wetness: Float32Array;
   wetSheen: Float32Array;
@@ -63,6 +64,8 @@ export interface SnowParticle {
     | 'snow'
     | 'heavy_snow'
     | 'blue_snow'
+    | 'purple_snow'
+    | 'purple_shaving'
     | 'sleet'
     | 'spray'
     | 'clump'
@@ -73,7 +76,12 @@ export interface SnowParticle {
     | 'flame'
     | 'wind_puff'
     | 'spark'
-    | 'warmth';
+    | 'warmth'
+    | 'star_trail'
+    | 'rainbow_star'
+    | 'heart_trail'
+    | 'crystal_trail'
+    | 'ember_trail';
   alpha: number;
   life: number;
   maxLife: number;
@@ -136,6 +144,69 @@ export type VillageUpgradeId =
   | 'twin_blower'
   | 'copper_heater'
   | 'festive_square';
+
+export type ToolHandleId =
+  | 'classic'
+  | 'candy_red'
+  | 'bubblegum'
+  | 'ocean_blue'
+  | 'neon_lime'
+  | 'royal_purple'
+  | 'solid_gold'
+  | 'rainbow';
+
+export type ToolTrailId =
+  | 'none'
+  | 'gold_stars'
+  | 'cozy_hearts'
+  | 'frost_crystals'
+  | 'rainbow_stars'
+  | 'comet_embers';
+
+export type ToolCharmId = 'none' | 'ribbon_bow' | 'jingle_bell' | 'tiny_crown' | 'lightning_crest';
+
+export type TruckPaintId =
+  | 'classic'
+  | 'fire_red'
+  | 'arctic_shark'
+  | 'forest_camo'
+  | 'unicorn_pink'
+  | 'midnight_gold'
+  | 'candy_rainbow';
+
+export type TruckTopperId =
+  | 'classic'
+  | 'reindeer_antlers'
+  | 'racing_flames'
+  | 'giant_crown'
+  | 'shooting_star';
+
+export interface PlayerCosmetics {
+  ownedHandles: ToolHandleId[];
+  equippedHandle: ToolHandleId;
+  ownedTrails: ToolTrailId[];
+  equippedTrail: ToolTrailId;
+  ownedCharms: ToolCharmId[];
+  equippedCharm: ToolCharmId;
+  ownedTruckPaints: TruckPaintId[];
+  equippedTruckPaint: TruckPaintId;
+  ownedTruckToppers: TruckTopperId[];
+  equippedTruckTopper: TruckTopperId;
+  truckName: string;
+}
+
+export interface CabinHideoutState {
+  active: boolean;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  playerInside: boolean;
+  doorOpen: number; // 0..1 smooth open animation
+  squallPhase: 'calm' | 'warning' | 'active';
+  squallTimer: number; // countdown until next squall or remaining warning/active time
+  squallIntensity: number; // 0..1 visual intensity of extreme whiteout squall
+}
 
 export interface RcPlowState {
   id: number;
@@ -295,6 +366,7 @@ export interface LevelDef {
   id: number;
   name: string;
   subtitle: string;
+  town?: 1 | 2;
   act: ToneAct;
   actName: string;
   secretHint: string;
@@ -304,6 +376,18 @@ export interface LevelDef {
   heavyRatio: number;
   sleetChance: number;
   initialIcePatches: number;
+  /** Optional starting drift depth (default 15; super-deep country levels start 46–68px!) */
+  initialDepth?: number;
+  /** Portion (0..1) of initial drift that is Velvet Purple Snow (BROOM-ONLY!) */
+  initialPurpleRatio?: number;
+  /** Optional calm periodic interval snowfall (quietSec pause -> short slow flurrySec!) */
+  intervalSnow?: { quietSec: number; flurrySec: number; rate: number; purpleChance?: number };
+  /** Renders Country Pond & pine woods backdrop instead of city silhouette */
+  countryPond?: boolean;
+  /** Renders the Small Country Cabin you can hide inside during Extreme Conditions! */
+  cabinHideout?: boolean;
+  /** Seconds between Extreme Whiteout Squalls (hide in the Country Cabin to stay safe!) */
+  extremeSquallInterval?: number;
   blizzardFreq: number;
   windStrength: number;
   monsters: {

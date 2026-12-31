@@ -1,15 +1,30 @@
 import type {
   BlastRing,
+  CabinHideoutState,
   FloatingPopup,
   HudSnapshot,
   LevelDef,
+  PlayerCosmetics,
   PointerState,
   ShiftSummary,
+  ToolCharmId,
+  ToolHandleId,
   ToolId,
+  ToolTrailId,
+  TruckPaintId,
+  TruckTopperId,
   VillageUpgradeId,
 } from './types';
 import { createDailyBlizzardLevel, getTodayDateKey, LEVELS } from './levels';
-import { VILLAGE_UPGRADES } from './village';
+import {
+  createDefaultCosmetics,
+  TOOL_CHARMS,
+  TOOL_HANDLES,
+  TOOL_TRAILS,
+  TRUCK_PAINTS,
+  TRUCK_TOPPERS,
+  VILLAGE_UPGRADES,
+} from './village';
 import { SnowWorld } from './snow';
 import { WeatherSystem } from './weather';
 import { EntityManager } from './entities';
@@ -35,6 +50,7 @@ export interface ProgressData {
   upgrades: VillageUpgradeId[];
   snowglobes: string[];
   dailyBestScores: Record<string, number>;
+  cosmetics: PlayerCosmetics;
 }
 
 const STORAGE_KEY = 'snowdrift_progress_v1';
@@ -106,6 +122,22 @@ export class GameEngine {
   private broomFinishProgress = 0;
   private broomNudgeCooldown = 0;
   private blueSnowNudgeCooldown = 0;
+  private purpleSnowNudgeCooldown = 0;
+  private trailSpawnAccumulator = 0;
+  private squallDamageCooldown = 0;
+
+  cabinHideout: CabinHideoutState = {
+    active: false,
+    x: 0,
+    y: 0,
+    width: 126,
+    height: 102,
+    playerInside: false,
+    doorOpen: 0,
+    squallPhase: 'calm',
+    squallTimer: 16,
+    squallIntensity: 0,
+  };
   private activeCanvasPointerId: number | null = null;
   private shakeMag = 0;
 
@@ -158,6 +190,7 @@ export class GameEngine {
     upgrades: [],
     snowglobes: [],
     dailyBestScores: {},
+    cosmetics: createDefaultCosmetics(),
   };
 
   pointer: PointerState = {
@@ -214,6 +247,123 @@ export class GameEngine {
     return true;
   }
 
+  buyOrEquipHandle(id: ToolHandleId, cost: number): 'equipped' | 'bought' | 'cant_afford' {
+    const c = this.progress.cosmetics;
+    if (c.ownedHandles.includes(id)) {
+      c.equippedHandle = id;
+      this.saveProgress();
+      this.audio.playChime(1.05);
+      this.pushHud();
+      return 'equipped';
+    }
+    if (this.progress.bankWarmth < cost) return 'cant_afford';
+    this.progress.bankWarmth -= cost;
+    c.ownedHandles.push(id);
+    c.equippedHandle = id;
+    this.saveProgress();
+    this.audio.playChordBurst(true);
+    this.pushHud();
+    return 'bought';
+  }
+
+  buyOrEquipTrail(id: ToolTrailId, cost: number): 'equipped' | 'bought' | 'cant_afford' {
+    const c = this.progress.cosmetics;
+    if (c.ownedTrails.includes(id)) {
+      c.equippedTrail = id;
+      this.saveProgress();
+      this.audio.playChime(1.1);
+      this.pushHud();
+      return 'equipped';
+    }
+    if (this.progress.bankWarmth < cost) return 'cant_afford';
+    this.progress.bankWarmth -= cost;
+    c.ownedTrails.push(id);
+    c.equippedTrail = id;
+    this.saveProgress();
+    this.audio.playChordBurst(true);
+    this.pushHud();
+    return 'bought';
+  }
+
+  buyOrEquipCharm(id: ToolCharmId, cost: number): 'equipped' | 'bought' | 'cant_afford' {
+    const c = this.progress.cosmetics;
+    if (c.ownedCharms.includes(id)) {
+      c.equippedCharm = id;
+      this.saveProgress();
+      this.audio.playChime(1.15);
+      this.pushHud();
+      return 'equipped';
+    }
+    if (this.progress.bankWarmth < cost) return 'cant_afford';
+    this.progress.bankWarmth -= cost;
+    c.ownedCharms.push(id);
+    c.equippedCharm = id;
+    this.saveProgress();
+    this.audio.playChordBurst(true);
+    this.pushHud();
+    return 'bought';
+  }
+
+  buyOrEquipTruckPaint(id: TruckPaintId, cost: number): 'equipped' | 'bought' | 'cant_afford' {
+    const c = this.progress.cosmetics;
+    if (c.ownedTruckPaints.includes(id)) {
+      c.equippedTruckPaint = id;
+      this.saveProgress();
+      this.audio.playChime(1.0);
+      this.pushHud();
+      return 'equipped';
+    }
+    if (this.progress.bankWarmth < cost) return 'cant_afford';
+    this.progress.bankWarmth -= cost;
+    c.ownedTruckPaints.push(id);
+    c.equippedTruckPaint = id;
+    this.saveProgress();
+    this.audio.playChordBurst(true);
+    this.pushHud();
+    return 'bought';
+  }
+
+  buyOrEquipTruckTopper(id: TruckTopperId, cost: number): 'equipped' | 'bought' | 'cant_afford' {
+    const c = this.progress.cosmetics;
+    if (c.ownedTruckToppers.includes(id)) {
+      c.equippedTruckTopper = id;
+      this.saveProgress();
+      this.audio.playChime(1.15);
+      this.pushHud();
+      return 'equipped';
+    }
+    if (this.progress.bankWarmth < cost) return 'cant_afford';
+    this.progress.bankWarmth -= cost;
+    c.ownedTruckToppers.push(id);
+    c.equippedTruckTopper = id;
+    this.saveProgress();
+    this.audio.playChordBurst(true);
+    this.pushHud();
+    return 'bought';
+  }
+
+  setTruckName(raw: string): void {
+    this.progress.cosmetics.truckName = raw.trim().slice(0, 14).toUpperCase();
+    this.saveProgress();
+  }
+
+  private hasAffordableShopItem(): boolean {
+    const bank = this.progress.bankWarmth;
+    const c = this.progress.cosmetics;
+    if (VILLAGE_UPGRADES.some((u) => !this.hasUpgrade(u.id) && bank >= u.cost)) return true;
+    if (TOOL_HANDLES.some((h) => !c.ownedHandles.includes(h.id) && bank >= h.cost)) return true;
+    if (TOOL_TRAILS.some((t) => !c.ownedTrails.includes(t.id) && bank >= t.cost)) return true;
+    if (TOOL_CHARMS.some((ch) => !c.ownedCharms.includes(ch.id) && bank >= ch.cost)) return true;
+    if (TRUCK_PAINTS.some((p) => !c.ownedTruckPaints.includes(p.id) && bank >= p.cost)) return true;
+    if (TRUCK_TOPPERS.some((tp) => !c.ownedTruckToppers.includes(tp.id) && bank >= tp.cost)) return true;
+    return false;
+  }
+
+  private positionCabinHideout(): void {
+    this.cabinHideout.x = Math.round(this.world.width * 0.875);
+    this.cabinHideout.y = Math.round(this.world.height * 0.815);
+  }
+
   unlockSnowglobe(id: string): void {
     if (this.progress.snowglobes.includes(id)) return;
     this.progress.snowglobes.push(id);
@@ -228,7 +378,8 @@ export class GameEngine {
     const delta = Math.max(0, Math.floor(this.score) - this.runBankedWarmth);
     if (delta > 0) {
       this.runBankedWarmth += delta;
-      this.progress.bankWarmth += delta;
+      // Convert 40% of arcade shift score into Village Bank Warmth so store items feel genuinely rewarding to earn!
+      this.progress.bankWarmth += Math.max(1, Math.round(delta * 0.4));
       this.saveProgress();
     }
   }
@@ -423,6 +574,15 @@ export class GameEngine {
     this.broomFinishProgress = 0;
     this.broomNudgeCooldown = 0;
     this.blueSnowNudgeCooldown = 0;
+    this.purpleSnowNudgeCooldown = 0;
+    this.squallDamageCooldown = 0;
+    this.cabinHideout.active = Boolean(level.cabinHideout);
+    this.cabinHideout.playerInside = false;
+    this.cabinHideout.doorOpen = 0;
+    this.cabinHideout.squallPhase = 'calm';
+    this.cabinHideout.squallTimer = level.extremeSquallInterval ? Math.max(9, level.extremeSquallInterval * 0.65) : 9999;
+    this.cabinHideout.squallIntensity = 0;
+    this.positionCabinHideout();
     this.shakeMag = 0;
     this.popups = [];
     this.blastRings = [];
@@ -455,8 +615,14 @@ export class GameEngine {
     this.weather.reset(level);
     this.world.clearParticles();
     this.world.buildLedges(level.ledges, this.world.width, this.world.height, false);
-    const bluePatches = level.unlockedTools.includes('blower') ? 2 : 0;
-    this.world.seedInitialDrift(15, level.heavyRatio, level.initialIcePatches, bluePatches);
+    const bluePatches = level.unlockedTools.includes('blower') && !level.intervalSnow ? 2 : 0;
+    this.world.seedInitialDrift(
+      level.initialDepth ?? 15,
+      level.heavyRatio,
+      level.initialIcePatches,
+      bluePatches,
+      level.initialPurpleRatio ?? 0
+    );
     this.entities.resetForLevel(level, this.world);
 
     if (showToast && level.unlockMessage) {
@@ -623,6 +789,111 @@ export class GameEngine {
     if (this.frostBowTimer > 0) this.frostBowTimer = Math.max(0, this.frostBowTimer - dt);
     if (this.clutchCooldown > 0) this.clutchCooldown = Math.max(0, this.clutchCooldown - dt);
     if (this.blueSnowNudgeCooldown > 0) this.blueSnowNudgeCooldown = Math.max(0, this.blueSnowNudgeCooldown - dt);
+    if (this.purpleSnowNudgeCooldown > 0) this.purpleSnowNudgeCooldown = Math.max(0, this.purpleSnowNudgeCooldown - dt);
+    if (this.squallDamageCooldown > 0) this.squallDamageCooldown = Math.max(0, this.squallDamageCooldown - dt);
+
+    // TOWN 2: SMALL COUNTRY CABIN HIDEOUT & EXTREME CONDITIONS SQUALLS!
+    if (this.cabinHideout.active) {
+      const cb = this.cabinHideout;
+      const inCabin =
+        this.pointer.inside &&
+        Math.abs(this.pointer.x - cb.x) <= cb.width * 0.52 &&
+        this.pointer.y >= cb.y - cb.height - 6 &&
+        this.pointer.y <= cb.y + 18;
+      cb.playerInside = inCabin;
+      cb.doorOpen += ((inCabin ? 1 : 0) - cb.doorOpen) * Math.min(1, dt * 10);
+
+      if (level.extremeSquallInterval && !this.zenMode && !this.ended) {
+        cb.squallTimer -= dt;
+        if (cb.squallPhase === 'calm') {
+          cb.squallIntensity = Math.max(0, cb.squallIntensity - dt * 1.4);
+          if (cb.squallTimer <= 0) {
+            cb.squallPhase = 'warning';
+            cb.squallTimer = 4.5;
+            this.audio.playWhoosh();
+            this.audio.playChime(0.75);
+            this.callbacks.onToast('⚠️ EXTREME STORM SQUALL INCOMING! Move into the Small Country Cabin on the right!');
+          }
+        } else if (cb.squallPhase === 'warning') {
+          cb.squallIntensity = Math.min(0.45, cb.squallIntensity + dt * 0.25);
+          if (cb.squallTimer <= 0) {
+            cb.squallPhase = 'active';
+            cb.squallTimer = 6.2;
+            this.audio.playWhoosh();
+            this.shakeMag = Math.max(this.shakeMag, 6.5);
+          }
+        } else if (cb.squallPhase === 'active') {
+          cb.squallIntensity = Math.min(1, cb.squallIntensity + dt * 2.2);
+          if (cb.playerInside) {
+            // Safe & cozy inside the Small Country Cabin during Extreme Conditions!
+            this.unlockSnowglobe('country_pond');
+            if (!this.secretFoundThisRun) {
+              this.awardLevelSecret(cb.x, cb.y - cb.height - 16, 'Sheltered in the Country Cabin!');
+            }
+          } else if (this.pointer.inside && this.invulnTimer <= 0 && this.squallDamageCooldown <= 0) {
+            this.squallDamageCooldown = 1.65;
+            this.hp = Math.max(0, this.hp - 1);
+            this.damageTaken++;
+            this.invulnTimer = 1.3;
+            this.damageFlash = 0.9;
+            this.shakeMag = 11;
+            this.audio.playThud();
+            this.addPopup(this.pointer.x, this.pointer.y - 26, '🥶 EXTREME SQUALL! HIDE IN CABIN!', '#fca5a5', 1.2);
+            if (this.hp <= 0) {
+              this.ended = true;
+              this.paused = true;
+              this.bankNewScore();
+              this.pushHud();
+              this.callbacks.onShiftEnd(
+                false,
+                level,
+                this.score,
+                'Caught outside in an Extreme Country Storm Squall! Move your tool into the Small Country Cabin on the right to shelter safely.'
+              );
+              return;
+            }
+            this.callbacks.onToast(`🥶 Extreme Squall frostbite! (${this.hp}♥ left) — Hide inside the Small Country Cabin!`);
+          }
+          if (cb.squallTimer <= 0) {
+            cb.squallPhase = 'calm';
+            cb.squallTimer = level.extremeSquallInterval;
+            this.callbacks.onToast('☀️ Extreme Squall passed! Safe to head back outside and clear the drifts!');
+          }
+        }
+      } else {
+        cb.squallIntensity = Math.max(0, cb.squallIntensity - dt * 1.5);
+      }
+    }
+
+    // FLOATING COSMETIC TOOL TRAILS (Stars, Hearts, Frost Crystals, Rainbow Stars, Comet Embers!)
+    const eqTrail = this.progress.cosmetics.equippedTrail;
+    if (eqTrail !== 'none' && this.pointer.inside && !this.cabinHideout.playerInside && (this.pointer.speed > 20 || this.pointer.down)) {
+      this.trailSpawnAccumulator += dt * (this.pointer.down ? 22 : 14);
+      while (this.trailSpawnAccumulator >= 1) {
+        this.trailSpawnAccumulator -= 1;
+        const kind =
+          eqTrail === 'gold_stars'
+            ? 'star_trail'
+            : eqTrail === 'rainbow_stars'
+              ? 'rainbow_star'
+              : eqTrail === 'cozy_hearts'
+                ? 'heart_trail'
+                : eqTrail === 'frost_crystals'
+                  ? 'crystal_trail'
+                  : 'ember_trail';
+        this.world.spawnParticle(
+          this.pointer.x + (Math.random() - 0.5) * 24,
+          this.pointer.y + (Math.random() - 0.5) * 20,
+          (Math.random() - 0.5) * 44 - this.pointer.vx * 0.08,
+          -26 - Math.random() * 48,
+          4.8 + Math.random() * 3.4,
+          kind,
+          0.95 + Math.random() * 0.55,
+          0,
+          0.15
+        );
+      }
+    }
 
     // Sunbreak Fever Mode timer (7s of golden wide-tool 2x bliss!)
     const feverActive = this.feverTimer > 0;
@@ -705,6 +976,10 @@ export class GameEngine {
     if (toolRes.blueSnowBlocked && this.blueSnowNudgeCooldown <= 0) {
       this.blueSnowNudgeCooldown = 3.2;
       this.callbacks.onToast('💨 Ultra-light Blue Snow! Only the AIR BLOWER (5) can blow it away!');
+    }
+    if (toolRes.purpleSnowBlocked && this.purpleSnowNudgeCooldown <= 0) {
+      this.purpleSnowNudgeCooldown = 3.2;
+      this.callbacks.onToast('💜 Velvet Purple Snow! Only the BROOM (1) can gently shave it layer by layer!');
     }
 
     const hearthMult = this.hasUpgrade('bakery_hearth') ? 1.15 : 1.0;
@@ -794,7 +1069,7 @@ export class GameEngine {
       this.pointer,
       this.activeTool,
       this.zenMode || this.broomFinishActive,
-      this.invulnTimer > 0,
+      this.invulnTimer > 0 || this.cabinHideout.playerInside,
       this.monsterSlowTimer > 0 ? 0.22 : 1.0
     );
 
@@ -1182,6 +1457,7 @@ export class GameEngine {
               this.saveProgress();
             } else {
               if (level.id === 1) this.unlockSnowglobe('quiet_window');
+              if (level.id === 17) this.unlockSnowglobe('velvet_shaver');
               this.recordWin(level.id, this.score, summary.stars);
             }
             this.audio.playChime(1.25);
@@ -1285,6 +1561,8 @@ export class GameEngine {
       shakeX,
       shakeY,
       time: this.elapsed,
+      cosmetics: this.progress.cosmetics,
+      cabinHideout: this.cabinHideout,
     });
   }
 
@@ -1327,9 +1605,7 @@ export class GameEngine {
       plowTruckMaxCooldown: PLOW_TRUCK_COOLDOWN_SEC,
       cocoaFlares: this.cocoaFlares,
       bankWarmth: this.progress.bankWarmth,
-      canBuyUpgrade: VILLAGE_UPGRADES.some(
-        (u) => !this.hasUpgrade(u.id) && this.progress.bankWarmth >= u.cost
-      ),
+      canBuyUpgrade: this.hasAffordableShopItem(),
       audioUnlocked: this.audio.unlocked,
       audioMuted: this.audio.muted,
       musicMuted: this.audio.musicMuted,
@@ -1349,6 +1625,7 @@ export class GameEngine {
 
     this.world.buildLedges(this.currentLevel.ledges, w, h, preserveSnow);
     this.entities.repositionForResize(this.world);
+    this.positionCabinHideout();
   }
 
   private bindEvents(): void {
@@ -1467,6 +1744,8 @@ export class GameEngine {
     );
 
     window.addEventListener('keydown', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       const k = e.key.toLowerCase();
       if (k === 'a' || e.key === 'ArrowLeft') this.keys.left = true;
       if (k === 'd' || e.key === 'ArrowRight') this.keys.right = true;
@@ -1528,6 +1807,10 @@ export class GameEngine {
         upgrades: Array.isArray(parsed.upgrades) ? parsed.upgrades : [],
         snowglobes: Array.isArray(parsed.snowglobes) ? parsed.snowglobes : [],
         dailyBestScores: parsed.dailyBestScores ?? {},
+        cosmetics: {
+          ...createDefaultCosmetics(),
+          ...(parsed.cosmetics ?? {}),
+        },
       };
     } catch {
       // ignore

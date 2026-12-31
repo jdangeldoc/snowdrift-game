@@ -15,6 +15,9 @@ export class WeatherSystem {
   private snowAccumulator = 0;
   private sleetAccumulator = 0;
   private sleetPhaseTimer = 2.5;
+  private intervalActive = false;
+  private intervalTimer = 10;
+  private isIntervalLevel = false;
 
   reset(level?: LevelDef): void {
     this.windX = 0;
@@ -28,6 +31,9 @@ export class WeatherSystem {
     this.snowAccumulator = 0;
     this.sleetAccumulator = 0;
     this.sleetPhaseTimer = this.sleetActive ? 7.5 : 3.2;
+    this.isIntervalLevel = Boolean(level?.intervalSnow);
+    this.intervalActive = false;
+    this.intervalTimer = level?.intervalSnow ? level.intervalSnow.quietSec : 10;
     this.effectiveRate = level ? level.snowRate : 45;
   }
 
@@ -83,29 +89,53 @@ export class WeatherSystem {
       this.currentKind = 'powder';
     }
 
-    // Spawn falling snow — dramatically distinct across levels and blizzards!
-    // Level 4+ (where Air Blower is unlocked!) also spawns ultra-light airy pale-blue snow!
+    // Spawn falling snow — supports calm periodic Interval Snowfall (Town 2 Deep Violet Drift!)
     const hasBlower = level.unlockedTools.includes('blower');
-    this.effectiveRate = level.snowRate * rateScale * (1 + this.blizzardIntensity * 1.15);
+    const hasPurple = Boolean(level.initialPurpleRatio && level.initialPurpleRatio > 0);
+    if (level.intervalSnow) {
+      this.intervalTimer -= dt;
+      if (this.intervalTimer <= 0) {
+        this.intervalActive = !this.intervalActive;
+        this.intervalTimer = this.intervalActive ? level.intervalSnow.flurrySec : level.intervalSnow.quietSec;
+      }
+      this.effectiveRate = this.intervalActive ? level.intervalSnow.rate * rateScale : 3.5;
+    } else {
+      this.effectiveRate = level.snowRate * rateScale * (1 + this.blizzardIntensity * 1.15);
+    }
+
     this.snowAccumulator += this.effectiveRate * dt;
     while (this.snowAccumulator >= 1) {
       this.snowAccumulator -= 1;
-      const isBgFlake = Math.random() < 0.16;
-      const isBlueSnow = !isBgFlake && hasBlower && Math.random() < 0.2;
-      const isHeavy = !isBgFlake && !isBlueSnow && Math.random() < level.heavyRatio;
+      // During quiet pauses on Interval Snow levels, only drift ambient scenic flakes (zero accumulation!)
+      const isQuietAmbient = Boolean(level.intervalSnow && !this.intervalActive);
+      const isBgFlake = isQuietAmbient || Math.random() < 0.16;
+      const purpleProb = level.intervalSnow?.purpleChance ?? (hasPurple ? 0.22 : 0);
+      const isPurpleSnow = !isBgFlake && purpleProb > 0 && Math.random() < purpleProb;
+      const isBlueSnow = !isBgFlake && !isPurpleSnow && hasBlower && !level.intervalSnow && Math.random() < 0.2;
+      const isHeavy = !isBgFlake && !isPurpleSnow && !isBlueSnow && Math.random() < level.heavyRatio;
       const size = isBgFlake
         ? 1.5 + Math.random() * 1.2
-        : isBlueSnow
-          ? 2.8 + Math.random() * 2.2
-          : isHeavy
-            ? 3.4 + Math.random() * 2.8
-            : 2.2 + Math.random() * 2.4;
+        : isPurpleSnow
+          ? 3.0 + Math.random() * 2.2
+          : isBlueSnow
+            ? 2.8 + Math.random() * 2.2
+            : isHeavy
+              ? 3.4 + Math.random() * 2.8
+              : 2.2 + Math.random() * 2.4;
       const speedY = isBgFlake
-        ? 44 + Math.random() * 28
-        : isBlueSnow
-          ? 42 + Math.random() * 34 + this.blizzardIntensity * 30
-          : (isHeavy ? 95 : 64) + Math.random() * 60 + this.blizzardIntensity * 55;
-      const mass = isBgFlake ? 0 : isBlueSnow ? level.flakeMass * 0.95 : level.flakeMass * (isHeavy ? 1.45 : 1.0);
+        ? 38 + Math.random() * 24
+        : isPurpleSnow
+          ? 38 + Math.random() * 26
+          : isBlueSnow
+            ? 42 + Math.random() * 34 + this.blizzardIntensity * 30
+            : (isHeavy ? 95 : 64) + Math.random() * 60 + this.blizzardIntensity * 55;
+      const mass = isBgFlake
+        ? 0
+        : isPurpleSnow
+          ? level.flakeMass * 0.9
+          : isBlueSnow
+            ? level.flakeMass * 0.95
+            : level.flakeMass * (isHeavy ? 1.45 : 1.0);
 
       world.spawnParticle(
         Math.random() * (world.width + 100) - 50,
@@ -113,7 +143,7 @@ export class WeatherSystem {
         this.windX * (isBlueSnow ? 0.92 : 0.68),
         speedY,
         size,
-        isBlueSnow ? 'blue_snow' : isHeavy ? 'heavy_snow' : 'snow',
+        isPurpleSnow ? 'purple_snow' : isBlueSnow ? 'blue_snow' : isHeavy ? 'heavy_snow' : 'snow',
         18,
         mass,
         isBlueSnow ? 1.35 : isHeavy ? 0.65 : 0.9 + Math.random() * 0.35
@@ -142,6 +172,11 @@ export class WeatherSystem {
   }
 
   getWeatherDisplay(): { icon: string; label: string; rateTag: string } {
+    if (this.isIntervalLevel) {
+      return this.intervalActive
+        ? { icon: '💜', label: 'Slow Purple Flurry', rateTag: 'SLOW' }
+        : { icon: '🌙', label: 'Calm Interval Pause', rateTag: 'PAUSE' };
+    }
     const rateTag =
       this.effectiveRate >= 210
         ? 'EXTREME'

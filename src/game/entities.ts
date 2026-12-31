@@ -173,13 +173,13 @@ export class EntityManager {
       : 999;
     this.ambientTimer = 7;
 
-    // Last 4 levels (5, 6, 7, 8): Crazy Slow-Mo Snowball & Clickable Sweeper Helper!
-    // Snownado starts at Level 4 (Midpoint) through Level 8; Secret Cave rocks pop up on Levels 3–8!
-    const isLate = level.id >= 5;
+    // Last 4+ levels: Crazy Slow-Mo Snowball & Clickable Sweeper Helper!
+    // Calm interval-snow shaving levels (Level 17 Deep Violet Drift) stay peaceful & hazard-free!
+    const isLate = level.id >= 5 && !level.intervalSnow;
     this.snowballSpawnTimer = isLate ? 4.8 : 9999;
     this.snownadoSpawnTimer = isLate ? 9.0 : level.id === 4 ? 15.0 : 9999;
     this.helperSpawnTimer = isLate ? 6.5 : 9999;
-    this.caveSpawnTimer = level.id >= 3 ? (isLate ? 8.0 : 11.5) : 9999;
+    this.caveSpawnTimer = level.id >= 3 && !level.intervalSnow ? (isLate ? 8.0 : 11.5) : 9999;
     this.treasureSpawnTimer = 6.5;
 
     world.ledges.forEach((ledge, idx) => {
@@ -471,7 +471,7 @@ export class EntityManager {
     const mDt = dt * monsterSlowScale * latePace;
 
     // 0A. SNOWNADO — Starts at top, sweeps across ALL roofs & down to bottom; LETHAL if hit!
-    if (level.id >= 4 && !zenMode && world.ledges.length > 0) {
+    if (level.id >= 4 && !level.intervalSnow && !zenMode && world.ledges.length > 0) {
       if (!this.snownado.active) {
         this.snownadoSpawnTimer -= dt;
         if (this.snownadoSpawnTimer <= 0) {
