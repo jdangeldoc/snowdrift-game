@@ -68,6 +68,7 @@ export class SnowWorld {
       const packed = new Float32Array(cols);
       const ice = new Float32Array(cols);
       const wetness = new Float32Array(cols);
+      const wetSheen = new Float32Array(cols);
       const salt = new Float32Array(cols);
 
       if (preserveSnow && oldLedges[idx]) {
@@ -78,6 +79,7 @@ export class SnowWorld {
           packed[i] = old.packed[srcIdx];
           ice[i] = old.ice[srcIdx];
           wetness[i] = old.wetness[srcIdx];
+          wetSheen[i] = old.wetSheen[srcIdx];
           salt[i] = old.salt[srcIdx];
         }
       }
@@ -94,6 +96,7 @@ export class SnowWorld {
         packed,
         ice,
         wetness,
+        wetSheen,
         salt,
         clearFlash: 0,
         wasClear: true,
@@ -225,6 +228,7 @@ export class SnowWorld {
       ledge.powder[c] = Math.max(0, ledge.powder[c] - takeP);
       ledge.salt[c] = Math.max(0, ledge.salt[c] - 0.75 * strength);
       ledge.wetness[c] = 0;
+      ledge.wetSheen[c] = Math.min(1, ledge.wetSheen[c] + 0.92 * strength);
       removed += takeI + takePk + takeP;
     }
 
@@ -261,7 +265,7 @@ export class SnowWorld {
     const windShift = windX * dt * 0.011;
 
     for (const ledge of this.ledges) {
-      const { cols, baseY, powder, packed, ice, wetness, salt } = ledge;
+      const { cols, baseY, powder, packed, ice, wetness, wetSheen, salt } = ledge;
       if (ledge.clearFlash > 0) {
         ledge.clearFlash = Math.max(0, ledge.clearFlash - dt * 1.6);
       }
@@ -357,6 +361,9 @@ export class SnowWorld {
           wetness[i] = Math.max(0, wetness[i] - dt * 2.4);
           const melted = mIce + mPow + mPack;
           saltMelted += melted;
+          if (melted > 0.01) {
+            wetSheen[i] = Math.min(1, wetSheen[i] + melted * 0.14);
+          }
 
           salt[i] = Math.max(0, salt[i] - dt * (melted > 0.01 ? 0.34 : 0.16));
 
@@ -382,6 +389,17 @@ export class SnowWorld {
             ice[i] = Math.min(18, ice[i] + freezeAmt * 14);
           } else {
             wetness[i] = Math.max(0, wetness[i] - dt * 0.03);
+          }
+        }
+
+        // Melted wet-sheen trails evaporate slowly OR visibly refreeze into frost veins during a Freezing Snap!
+        if (wetSheen[i] > 0.01) {
+          if (freezing && salt[i] <= 0.02 && wetSheen[i] > 0.28) {
+            const refreeze = Math.min(wetSheen[i], dt * 0.14);
+            wetSheen[i] = Math.max(0, wetSheen[i] - refreeze);
+            ice[i] = Math.min(16, ice[i] + refreeze * 3.8);
+          } else {
+            wetSheen[i] = Math.max(0, wetSheen[i] - dt * 0.13);
           }
         }
 

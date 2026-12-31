@@ -321,6 +321,9 @@ export function applyTool(
           ledge.powder[i] -= meltPow;
           ledge.packed[i] -= meltPack;
           const removed = meltIce + meltPow + meltPack;
+          if (removed > 0.02) {
+            ledge.wetSheen[i] = Math.min(1, ledge.wetSheen[i] + Math.min(0.65, removed * 0.22 + stepDt * 1.4));
+          }
           result.iceMelted += meltIce;
           result.snowRemoved += removed;
 
@@ -406,6 +409,9 @@ export function applyTool(
           ledge.powder[i] -= meltPowder;
           ledge.wetness[i] = 0;
           const removed = meltIce + meltPacked + meltPowder;
+          if (removed > 0.02) {
+            ledge.wetSheen[i] = Math.min(1, ledge.wetSheen[i] + Math.min(0.85, removed * 0.25 + stepDt * 2.2));
+          }
           result.iceMelted += meltIce + removed * 0.3;
           result.snowRemoved += removed;
 

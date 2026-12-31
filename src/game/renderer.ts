@@ -40,6 +40,7 @@ export interface RenderContextState {
   feverActive: boolean;
   feverTimer: number;
   dangerLevel: number;
+  freezingSnap: boolean;
   monsterSlowTimer: number;
   thermalCooldown: number;
   thermalFuel: number;
@@ -72,14 +73,56 @@ const MONSTER_SPRITE_MAP: Record<MonsterEntity['kind'], SpriteKey> = {
   elemental: 'monster_elemental',
 };
 
+interface BokehFlake {
+  xFrac: number;
+  yFrac: number;
+  r: number;
+  speed: number;
+  drift: number;
+  phase: number;
+  alpha: number;
+}
+
 export class GameRenderer {
+  private bgBokeh: BokehFlake[] = [];
+  private fgFlakes: BokehFlake[] = [];
+
+  constructor() {
+    // Deterministic 3-layer parallax snow (Layer 1: soft bokeh behind skyline; Layer 3: fast near-camera flakes)
+    for (let i = 0; i < 38; i++) {
+      this.bgBokeh.push({
+        xFrac: ((i * 73.13) % 100) / 100,
+        yFrac: ((i * 37.71) % 100) / 100,
+        r: 4 + (i % 6) * 2.1,
+        speed: 0.014 + (i % 5) * 0.004,
+        drift: 16 + (i % 4) * 8,
+        phase: i * 1.37,
+        alpha: 0.08 + (i % 4) * 0.035,
+      });
+    }
+    for (let i = 0; i < 16; i++) {
+      this.fgFlakes.push({
+        xFrac: ((i * 61.9) % 100) / 100,
+        yFrac: ((i * 29.3) % 100) / 100,
+        r: 4.5 + (i % 4) * 1.8,
+        speed: 0.14 + (i % 5) * 0.032,
+        drift: 34 + (i % 3) * 14,
+        phase: i * 2.11,
+        alpha: 0.18 + (i % 3) * 0.07,
+      });
+    }
+  }
+
   render(ctx: CanvasRenderingContext2D, s: RenderContextState): void {
     const { width, height } = s.world;
     ctx.save();
     ctx.translate(s.shakeX, s.shakeY);
 
-    // 1. Sky & Backdrop
-    this.drawSky(ctx, width, height, s.blizzardIntensity, s.dawnProgress, s.level.id);
+    // 1. 4-Act Color-Temperature Sky (Amber Twilight / Electric Arctic / Alpine Sunset / Aurora & Dawn)
+    this.drawSky(ctx, width, height, s.blizzardIntensity, s.dawnProgress, s.level.act, s.level.id, s.time);
+
+    // 1a. Soft Parallax Background Bokeh Snow (Layer 1 depth!)
+    this.drawParallaxSnow(ctx, width, height, this.bgBokeh, s.windX * 0.22, s.time, s.level.act, true);
 
     // 1b. Sunbreak Fever Golden God-Rays piercing the winter sky!
     if (s.feverActive) {
@@ -88,14 +131,14 @@ export class GameRenderer {
 
     // 2. Backdrop Silhouette or Screenshot Homage Card
     if (s.level.id > 1) {
-      this.drawCitySilhouette(ctx, width, height, s.dawnProgress);
+      this.drawCitySilhouette(ctx, width, height, s.dawnProgress, s.level.act);
     } else {
       this.drawScreenshotHomageCards(ctx, width, height, s.time);
     }
 
-    // 3. Ledges (with Visual Contrast Reveal: warm glowing lights bloom as snow is swept off!)
+    // 3. Ledges (with Visual Contrast Reveal + Wet-Sheen Melted Trails & Refreeze Frost Veins!)
     for (const ledge of s.world.ledges) {
-      this.drawLedge(ctx, ledge, s.world, s.time);
+      this.drawLedge(ctx, ledge, s.world, s.time, s.freezingSnap);
     }
 
     // 4. Snowmen nestled behind the front snow rim
@@ -115,9 +158,9 @@ export class GameRenderer {
       this.drawPlowTruck(ctx, s.plowTruck, s.sprites);
     }
 
-    // 6. Smooth Spline Snowdrifts + Heavy Packed Layer + Glowing Cyan Black Ice + Active Salt
+    // 6. Smooth Spline Snowdrifts + Heavy Packed Layer + Glowing Cyan Black Ice + Diamond Sparkles
     for (const ledge of s.world.ledges) {
-      this.drawSnowdrift(ctx, ledge, s.world, s.time);
+      this.drawSnowdrift(ctx, ledge, s.world, s.time, s.level.act);
     }
 
     // 6b. Secret Cave inside Large Alpine Rocks (Sweep w/ Broom to open & enter!)
@@ -145,8 +188,9 @@ export class GameRenderer {
       this.drawSnownado(ctx, s.snownado, s.time);
     }
 
-    // 9. All Particles + Expanding Shockwave Blast Rings
+    // 9. All Particles + Expanding Shockwave Blast Rings + Near-Camera Foreground Snow (Layer 3!)
     this.drawParticles(ctx, s.world);
+    this.drawParallaxSnow(ctx, width, height, this.fgFlakes, s.windX * 0.9, s.time, s.level.act, false);
     if (s.blastRings.length > 0) {
       this.drawBlastRings(ctx, s.blastRings);
     }
@@ -225,24 +269,133 @@ export class GameRenderer {
     h: number,
     blizzard: number,
     dawn: number,
-    levelId: number
+    act: 1 | 2 | 3 | 4,
+    levelId: number,
+    time: number
   ): void {
     const grad = ctx.createLinearGradient(0, 0, 0, h);
     if (levelId === 1 && dawn < 0.01) {
-      grad.addColorStop(0, '#191a1f');
-      grad.addColorStop(1, '#212228');
+      // Act I: Cozy Amber Twilight homage palette
+      grad.addColorStop(0, '#161926');
+      grad.addColorStop(0.72, '#1f202c');
+      grad.addColorStop(1, '#2b242c');
+    } else if (act === 1) {
+      grad.addColorStop(0, '#151a2e');
+      grad.addColorStop(0.65, '#252136');
+      grad.addColorStop(1, '#3d2a33');
+    } else if (act === 2) {
+      // Act II: Electric Arctic glacial steel-blue
+      const b = Math.round(blizzard * 20);
+      grad.addColorStop(0, `rgb(${10 + b},${24 + b},${46 + b})`);
+      grad.addColorStop(0.62, `rgb(${18 + b},${46 + b},${78 + b})`);
+      grad.addColorStop(1, `rgb(${26 + b},${62 + b},${96 + b})`);
+    } else if (act === 3) {
+      // Act III: Alpine Sunset — dramatic plum-violet sky melting into glowing ember coral!
+      const b = Math.round(blizzard * 18);
+      grad.addColorStop(0, `rgb(${40 + b},${20 + b},${64 + b})`);
+      grad.addColorStop(0.55, `rgb(${104 + b},${42 + b},${78 + b})`);
+      grad.addColorStop(1, `rgb(${198 + Math.min(35, b)},${104 + b},${82 + b})`);
     } else {
-      const topR = Math.round(18 + dawn * 50 + blizzard * 16);
-      const topG = Math.round(22 + dawn * 44 + blizzard * 24);
-      const topB = Math.round(33 + dawn * 56 + blizzard * 34);
-      const botR = Math.round(28 + dawn * 148 + blizzard * 24);
-      const botG = Math.round(34 + dawn * 78 + blizzard * 32);
-      const botB = Math.round(48 + dawn * 40 + blizzard * 42);
+      // Act IV: Aurora & Golden Dawn!
+      const topR = Math.round(8 + dawn * 60 + blizzard * 14);
+      const topG = Math.round(18 + dawn * 50 + blizzard * 20);
+      const topB = Math.round(38 + dawn * 58 + blizzard * 28);
+      const botR = Math.round(18 + dawn * 180 + blizzard * 20);
+      const botG = Math.round(44 + dawn * 105 + blizzard * 26);
+      const botB = Math.round(68 + dawn * 38 + blizzard * 34);
       grad.addColorStop(0, `rgb(${topR},${topG},${topB})`);
       grad.addColorStop(1, `rgb(${botR},${botG},${botB})`);
     }
     ctx.fillStyle = grad;
     ctx.fillRect(-20, -20, w + 40, h + 40);
+
+    // Subtle twinkling twilight/polar stars in upper sky
+    ctx.save();
+    for (let i = 0; i < 28; i++) {
+      const sx = ((i * 197.3) % 1) * w;
+      const sy = ((i * 71.7) % 1) * (h * 0.44);
+      const tw = (0.28 + 0.72 * Math.abs(Math.sin(time * (1.2 + (i % 4) * 0.5) + i * 2.1))) * (1 - blizzard * 0.75);
+      ctx.fillStyle = `rgba(241, 245, 249, ${(tw * 0.55).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 0.9 + (i % 3) * 0.55, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Animated flowing Northern Lights (Aurora Borealis ribbons) during Act IV!
+    if (act === 4 && dawn < 0.85) {
+      this.drawAuroraRibbons(ctx, w, h, (1 - dawn * 0.9) * (1 - blizzard * 0.35), time);
+    }
+  }
+
+  private drawAuroraRibbons(ctx: CanvasRenderingContext2D, w: number, h: number, strength: number, time: number): void {
+    if (strength <= 0.03) return;
+    ctx.save();
+    const bands = [
+      { yBase: h * 0.14, amp: 28, freq: 0.0042, speed: 0.55, c0: '45, 212, 191', c1: '56, 189, 248', hBand: 96 },
+      { yBase: h * 0.22, amp: 34, freq: 0.0034, speed: -0.42, c0: '168, 85, 247', c1: '45, 212, 191', hBand: 84 },
+      { yBase: h * 0.1, amp: 22, freq: 0.0052, speed: 0.35, c0: '52, 211, 153', c1: '253, 224, 71', hBand: 64 },
+    ];
+    for (const b of bands) {
+      const grad = ctx.createLinearGradient(0, b.yBase - b.hBand * 0.5, 0, b.yBase + b.hBand);
+      grad.addColorStop(0, `rgba(${b.c0}, 0)`);
+      grad.addColorStop(0.35, `rgba(${b.c0}, ${(0.22 * strength).toFixed(3)})`);
+      grad.addColorStop(0.7, `rgba(${b.c1}, ${(0.16 * strength).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${b.c1}, 0)`);
+
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(-20, b.yBase - b.hBand * 0.4);
+      for (let x = -20; x <= w + 40; x += 36) {
+        const y =
+          b.yBase +
+          Math.sin(x * b.freq + time * b.speed) * b.amp +
+          Math.cos(x * b.freq * 0.6 - time * b.speed * 0.8) * (b.amp * 0.45);
+        ctx.lineTo(x, y);
+      }
+      for (let x = w + 40; x >= -20; x -= 36) {
+        const y =
+          b.yBase +
+          b.hBand +
+          Math.sin(x * b.freq + time * b.speed + 0.7) * (b.amp * 0.7);
+        ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  /** Layer 1 (soft background bokeh) & Layer 3 (fast near-camera flakes) parallax snow! */
+  private drawParallaxSnow(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    flakes: BokehFlake[],
+    windShift: number,
+    time: number,
+    act: 1 | 2 | 3 | 4,
+    isBg: boolean
+  ): void {
+    ctx.save();
+    const rgb =
+      act === 3
+        ? '254, 235, 224'
+        : act === 4
+          ? '224, 250, 248'
+          : act === 1
+            ? '254, 246, 232'
+            : '232, 244, 255';
+    for (const f of flakes) {
+      const y = ((f.yFrac + time * f.speed) % 1.12 - 0.06) * h;
+      const rawX = (f.xFrac * w + time * windShift * (isBg ? 0.35 : 0.75) + Math.sin(time * 1.1 + f.phase) * f.drift) % (w + 60);
+      const x = rawX < -30 ? rawX + w + 60 : rawX;
+      ctx.fillStyle = `rgba(${rgb}, ${f.alpha.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawScreenshotHomageCards(
@@ -284,9 +437,22 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  private drawCitySilhouette(ctx: CanvasRenderingContext2D, w: number, h: number, dawn: number): void {
+  private drawCitySilhouette(
+    ctx: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    dawn: number,
+    act: 1 | 2 | 3 | 4
+  ): void {
     ctx.save();
-    const fill = dawn > 0.2 ? 'rgba(28, 30, 44, 0.65)' : 'rgba(13, 15, 23, 0.58)';
+    const fill =
+      act === 3
+        ? 'rgba(34, 18, 42, 0.56)'
+        : act === 4
+          ? dawn > 0.2
+            ? 'rgba(28, 30, 44, 0.62)'
+            : 'rgba(10, 20, 34, 0.58)'
+          : 'rgba(13, 15, 23, 0.56)';
     ctx.fillStyle = fill;
     const step = 95;
     for (let x = -20; x < w + step; x += step) {
@@ -295,7 +461,7 @@ export class GameRenderer {
       const bw = 72 + seed * 34;
       ctx.fillRect(x, h - bh, bw, bh);
 
-      ctx.fillStyle = 'rgba(251, 191, 36, 0.14)';
+      ctx.fillStyle = act === 3 ? 'rgba(253, 186, 116, 0.22)' : 'rgba(251, 191, 36, 0.16)';
       for (let wy = h - bh + 18; wy < h - 30; wy += 24) {
         for (let wx = x + 12; wx < x + bw - 14; wx += 18) {
           if (Math.sin(wx * 12.9 + wy * 7.1) > 0.2) {
@@ -308,7 +474,13 @@ export class GameRenderer {
     ctx.restore();
   }
 
-  private drawLedge(ctx: CanvasRenderingContext2D, ledge: LedgeState, world: SnowWorld, time: number): void {
+  private drawLedge(
+    ctx: CanvasRenderingContext2D,
+    ledge: LedgeState,
+    world: SnowWorld,
+    time: number,
+    freezingSnap: boolean
+  ): void {
     const { x, y, width, config, cols, colWidth, baseY } = ledge;
     const h = config.height;
     const isCurved = Boolean(config.curve && (config.curveAmp ?? 0) !== 0);
@@ -511,6 +683,30 @@ export class GameRenderer {
       ctx.fill();
     }
 
+    // WET-SHEEN MELTED TRAILS & VISIBLE REFREEZE FROST VEINS!
+    for (let i = 0; i < cols; i++) {
+      const ws = ledge.wetSheen[i];
+      if (ws <= 0.06) continue;
+      if (world.getTotalDepth(ledge, i) > 2.8) continue;
+      const cx = x + (i + 0.5) * colWidth;
+      const sy = baseY[i] + 1.5;
+      const shimmer = 0.72 + 0.28 * Math.sin(time * 6 + i * 0.7);
+      ctx.fillStyle = `rgba(125, 211, 252, ${(ws * 0.42 * shimmer).toFixed(3)})`;
+      ctx.fillRect(cx - colWidth * 0.5, sy - 1.5, colWidth + 0.6, 3.6);
+
+      // During Freezing Snap, crystalline frost veins visibly crackle across wet melted puddles!
+      if (freezingSnap && ws > 0.24 && i % 3 === 0) {
+        ctx.strokeStyle = `rgba(224, 242, 254, ${(ws * 0.85).toFixed(3)})`;
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(cx, sy);
+        ctx.lineTo(cx + 4, sy - 3);
+        ctx.moveTo(cx, sy);
+        ctx.lineTo(cx - 3.5, sy + 2.5);
+        ctx.stroke();
+      }
+    }
+
     ctx.restore();
   }
 
@@ -518,7 +714,8 @@ export class GameRenderer {
     ctx: CanvasRenderingContext2D,
     ledge: LedgeState,
     world: SnowWorld,
-    time: number
+    time: number,
+    act: 1 | 2 | 3 | 4
   ): void {
     const { x, cols, colWidth, baseY, powder, packed, ice, salt } = ledge;
     if (cols < 2) return;
@@ -565,11 +762,43 @@ export class GameRenderer {
       ctx.closePath();
 
       const snowGrad = ctx.createLinearGradient(0, minTopY, 0, maxBaseY + 4);
-      snowGrad.addColorStop(0, '#ffffff');
-      snowGrad.addColorStop(0.65, '#e8eff7');
-      snowGrad.addColorStop(1, '#c8d7e8');
+      if (act === 3) {
+        // Alpine Sunset warm rose-ivory crest fading to cool twilight snow shadow
+        snowGrad.addColorStop(0, '#fff7ed');
+        snowGrad.addColorStop(0.55, '#f4e7ec');
+        snowGrad.addColorStop(1, '#c5b8d4');
+      } else if (act === 4) {
+        // Aurora crystalline frost-white crest
+        snowGrad.addColorStop(0, '#f4fffd');
+        snowGrad.addColorStop(0.62, '#e2f2f8');
+        snowGrad.addColorStop(1, '#b6d2e4');
+      } else {
+        snowGrad.addColorStop(0, '#ffffff');
+        snowGrad.addColorStop(0.65, '#e8eff7');
+        snowGrad.addColorStop(1, '#c8d7e8');
+      }
       ctx.fillStyle = snowGrad;
       ctx.fill();
+
+      // Diamond-Dust Specular Sparkles glinting across settled snowdrifts!
+      for (let i = 2; i < cols - 2; i += 7) {
+        const d = powder[i] + packed[i] + ice[i];
+        if (d < 4) continue;
+        const twinkle = Math.sin(time * 5.2 + i * 2.13 + ledge.y * 0.1);
+        if (twinkle < 0.72) continue;
+        const glintAlpha = (twinkle - 0.72) / 0.28;
+        const sx = x + (i + 0.5) * colWidth;
+        const sy = world.getSnowTopY(ledge, i) + Math.min(d * 0.35, 6);
+        const r = 2.4 + glintAlpha * 2.2;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${(glintAlpha * 0.92).toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(sx - r, sy);
+        ctx.lineTo(sx + r, sy);
+        ctx.moveTo(sx, sy - r);
+        ctx.lineTo(sx, sy + r);
+        ctx.stroke();
+      }
     }
 
     // 2. Heavy Packed / Wet Snow layer

@@ -2,7 +2,7 @@ import './styles.css';
 import { GameEngine } from './game/engine';
 import { LEVELS } from './game/levels';
 import { TOOLS } from './game/tools';
-import type { HudSnapshot, LevelDef } from './game/types';
+import type { HudSnapshot, LevelDef, ShiftSummary } from './game/types';
 import type { BonusHudInfo } from './game/bonus/bonusTypes';
 
 const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -37,6 +37,7 @@ const btnZen = document.getElementById('btn-zen') as HTMLButtonElement;
 const btnAudio = document.getElementById('btn-audio') as HTMLButtonElement;
 const audioIcon = document.getElementById('audio-icon') as HTMLElement;
 const audioLabel = document.getElementById('audio-label') as HTMLElement;
+const btnMusic = document.getElementById('btn-music') as HTMLButtonElement;
 const btnReset = document.getElementById('btn-reset') as HTMLButtonElement;
 const btnPlowTruck = document.getElementById('btn-plow-truck') as HTMLButtonElement;
 const plowChargeFill = document.getElementById('plow-charge-fill') as HTMLElement;
@@ -199,6 +200,9 @@ function renderHud(hud: HudSnapshot): void {
     audioLabel.textContent = 'Sound';
   }
 
+  btnMusic.classList.toggle('muted', hud.musicMuted || hud.audioMuted);
+  btnMusic.title = hud.musicMuted ? 'Music OFF — click to enable Adaptive Winter Music' : 'Adaptive Winter Music ON — click to mute';
+
   for (const tool of TOOLS) {
     const btn = toolButtons.get(tool.id);
     if (!btn) continue;
@@ -297,14 +301,18 @@ function openLevelSelect(): void {
   const cardsHtml = LEVELS.map((lvl, idx) => {
     const done = engine.progress.completedLevels.includes(lvl.id);
     const best = engine.progress.bestScores[lvl.id];
+    const stars = engine.progress.bestStars[lvl.id] ?? (done ? 1 : 0);
+    const hasSecret = engine.progress.secretsFound.includes(lvl.id);
     const isCurrent = idx === engine.levelIndex && !engine.activeBonus;
+    const starText = '★'.repeat(stars) + '☆'.repeat(Math.max(0, 3 - stars));
     return `
       <button class="level-card ${isCurrent ? 'current' : ''}" data-level-idx="${idx}">
+        <span class="act-tag act-${lvl.act}">ACT ${lvl.act} • ${lvl.actName}</span>
         <div class="level-card-top">
           <span class="level-card-title">${lvl.id}. ${lvl.name}</span>
-          <span class="level-badge">${done ? `✓ ${best ? best.toLocaleString() : 'Cleared'}` : ''}</span>
+          <span class="level-stars">${done ? starText : ''}${hasSecret ? ' 🔑' : ''}</span>
         </div>
-        <div class="level-card-desc">${lvl.subtitle}</div>
+        <div class="level-card-desc">${lvl.subtitle}${best ? ` • Best: ${Math.round(best).toLocaleString()}` : ''}</div>
       </button>
     `;
   }).join('');
@@ -370,7 +378,13 @@ function openLevelSelect(): void {
   });
 }
 
-function openShiftEndModal(won: boolean, level: LevelDef, score: number, failReason?: string): void {
+function openShiftEndModal(
+  won: boolean,
+  level: LevelDef,
+  score: number,
+  failReason?: string,
+  summary?: ShiftSummary
+): void {
   modalOverlay.classList.remove('hidden');
   const hasNext = engine.levelIndex < LEVELS.length - 1;
   const isMidpoint = won && level.id === 4;
@@ -389,6 +403,25 @@ function openShiftEndModal(won: boolean, level: LevelDef, score: number, failRea
           : `⚡ You conquered ${pctSurvived}% of ${level.name} (${score.toLocaleString()} Warmth) — tip: Salt + Heater triggers a Steam Blast!`
       }</div>`
     : '';
+
+  const starsHtml =
+    won && summary
+      ? `
+      <div class="star-showcase">
+        <span class="${summary.star1 ? 'star-on' : 'star-off'}">★</span>
+        <span class="${summary.star2 ? 'star-on' : 'star-off'}">★</span>
+        <span class="${summary.star3 ? 'star-on' : 'star-off'}">★</span>
+        <span style="font-size:15px; letter-spacing:0; color:${summary.secretFound ? '#fef08a' : '#64748b'};">
+          ${summary.secretFound ? '🔑 Secret Found!' : '🔒 Secret Hidden'}
+        </span>
+      </div>
+      <div class="mastery-list">
+        <div class="mastery-item done">✓ ★ Shift Cleared (Act ${level.act}: ${level.actName})</div>
+        <div class="mastery-item ${summary.star2 ? 'done' : ''}">${summary.star2 ? '✓' : '○'} ★★ Keep Peak Snow Load under 65% (yours: ${summary.peakLoadPct}%)</div>
+        <div class="mastery-item ${summary.star3 ? 'done' : ''}">${summary.star3 ? '✓' : '○'} ★★★ Zero monster hits & trigger a Snap, Fever, or Steam Blast (${summary.damageTaken} hits, ${summary.combosTriggered} combos)</div>
+        <div class="mastery-item ${summary.secretFound ? 'secret-done' : ''}">${summary.secretFound ? '🔑 Secret Unlocked!' : `🔍 Secret Hint: ${summary.secretLabel}`}</div>
+      </div>`
+      : '';
 
   modalCard.innerHTML = `
     <div class="modal-header">
@@ -420,6 +453,7 @@ function openShiftEndModal(won: boolean, level: LevelDef, score: number, failRea
           }
         </div>
         ${soCloseHtml}
+        ${starsHtml}
       </div>
     </div>
     <div class="modal-actions">
@@ -567,6 +601,13 @@ btnAudio.addEventListener('click', () => {
     audioLabel.textContent = engine.audio.muted ? 'Muted' : 'Sound';
     if (!engine.audio.muted) engine.audio.playChime(1.0);
   }
+});
+
+btnMusic.addEventListener('click', () => {
+  engine.audio.unlockFromGesture();
+  engine.audio.setMusicMuted(!engine.audio.musicMuted);
+  btnMusic.classList.toggle('muted', engine.audio.musicMuted || engine.audio.muted);
+  showToast(engine.audio.musicMuted ? '🎵 Adaptive Winter Music muted (snow Foley still active)' : '🎵 Adaptive Winter Music ON!');
 });
 
 btnReset.addEventListener('click', () => {

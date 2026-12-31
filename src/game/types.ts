@@ -13,6 +13,8 @@ export interface ToolDef {
 
 export type WeatherKind = 'powder' | 'heavy' | 'sleet' | 'blizzard';
 
+export type ToneAct = 1 | 2 | 3 | 4;
+
 export type CurveKind = 'arch' | 'wave' | 'dip';
 
 export interface LedgeConfig {
@@ -43,6 +45,7 @@ export interface LedgeState {
   packed: Float32Array;
   ice: Float32Array;
   wetness: Float32Array;
+  wetSheen: Float32Array;
   salt: Float32Array;
   clearFlash: number;
   wasClear: boolean;
@@ -237,6 +240,9 @@ export interface LevelDef {
   id: number;
   name: string;
   subtitle: string;
+  act: ToneAct;
+  actName: string;
+  secretHint: string;
   durationSec: number;
   snowRate: number;
   flakeMass: number;
@@ -275,9 +281,23 @@ export interface PointerState {
   inside: boolean;
 }
 
+export interface ShiftSummary {
+  stars: number;
+  star1: boolean;
+  star2: boolean;
+  star3: boolean;
+  peakLoadPct: number;
+  damageTaken: number;
+  combosTriggered: number;
+  secretFound: boolean;
+  secretLabel: string;
+}
+
 export interface HudSnapshot {
   levelId: number;
   levelName: string;
+  act: ToneAct;
+  actName: string;
   weatherIcon: string;
   weatherLabel: string;
   fallRateTag: string;
@@ -309,4 +329,6 @@ export interface HudSnapshot {
   plowTruckMaxCooldown: number;
   audioUnlocked: boolean;
   audioMuted: boolean;
+  musicMuted: boolean;
+  secretFound: boolean;
 }

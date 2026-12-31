@@ -30,6 +30,7 @@ export interface EntityStepEvents {
   snownadoSpawned: boolean;
   magicSnowballHit: boolean;
   secretCaveEntered: boolean;
+  snowmanSecretPos: { x: number; y: number } | null;
 }
 
 export class EntityManager {
@@ -112,6 +113,8 @@ export class EntityManager {
   private snownadoSpawnTimer = 10;
   private helperSpawnTimer = 8;
   private caveSpawnTimer = 10;
+  private snowmanCheers = 0;
+  private snowmanSecretGiven = false;
 
   resetForLevel(level: LevelDef, world: SnowWorld): void {
     this.snowmen = [];
@@ -128,6 +131,8 @@ export class EntityManager {
     this.secretCave.visible = false;
     this.secretCave.sweepProgress = 0;
     this.secretCave.entered = false;
+    this.snowmanCheers = 0;
+    this.snowmanSecretGiven = false;
 
     this.gremlinTimer = level.monsters.gremlinInterval ? Math.min(3.5, level.monsters.gremlinInterval * 0.5) : 999;
     this.wraithTimer = level.monsters.wraithInterval ? Math.min(6.0, level.monsters.wraithInterval * 0.6) : 999;
@@ -353,6 +358,7 @@ export class EntityManager {
       snownadoSpawned: false,
       magicSnowballHit: false,
       secretCaveEntered: false,
+      snowmanSecretPos: null,
     };
 
     // Levels past midpoint (Levels 5-8) run 20% slower!
@@ -690,8 +696,28 @@ export class EntityManager {
       s.scarfWave += dt * (4 + Math.abs(windX) * 0.045);
 
       const dist = Math.hypot(pointer.x - s.x, pointer.y - (s.y - 26));
-      if (dist < 50 && pointer.speed > 40) {
+      if (dist < 56 && pointer.speed > 40) {
         s.wobbleVel += Math.sign(pointer.vx || 1) * 5.8 * dt * 15;
+        if (s.happyTimer <= 0.4 && !this.snowmanSecretGiven) {
+          this.snowmanCheers++;
+          if (this.snowmanCheers >= 4) {
+            this.snowmanSecretGiven = true;
+            events.snowmanSecretPos = { x: s.x, y: s.y - 44 };
+            for (let k = 0; k < 24; k++) {
+              world.spawnParticle(
+                s.x,
+                s.y - 36,
+                (Math.random() - 0.5) * 190,
+                -70 - Math.random() * 140,
+                3.2,
+                'warmth',
+                1.0,
+                0,
+                0.1
+              );
+            }
+          }
+        }
         s.happyTimer = 1.6;
       }
       if (s.happyTimer > 0) s.happyTimer = Math.max(0, s.happyTimer - dt);

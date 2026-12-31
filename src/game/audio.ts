@@ -1,9 +1,11 @@
-import type { ToolId } from './types';
+import type { ToneAct, ToolId } from './types';
 import type { BonusAudioEvents } from './bonus/bonusTypes';
 
 export class SoundEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicGain: GainNode | null = null;
+  private musicFilter: BiquadFilterNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
 
   private brushGain: GainNode | null = null;
@@ -24,9 +26,12 @@ export class SoundEngine {
   private crackleCooldown = 0;
   private pentatonicCooldown = 0;
   private heartbeatCooldown = 0;
+  private musicStepTimer = 0;
+  private musicStepIndex = 0;
 
   unlocked = false;
   muted = false;
+  musicMuted = false;
 
   /** MUST only be called from a real user activation gesture (pointerdown, click, keydown)! */
   unlockFromGesture(): boolean {
@@ -73,6 +78,15 @@ export class SoundEngine {
     this.masterGain.gain.value = this.muted ? 0 : 0.9;
     this.masterGain.connect(compressor);
     compressor.connect(ctx.destination);
+
+    // Velvety low-passed bus for Adaptive 4-Act Winter Music
+    this.musicFilter = ctx.createBiquadFilter();
+    this.musicFilter.type = 'lowpass';
+    this.musicFilter.frequency.value = 1850;
+    this.musicGain = ctx.createGain();
+    this.musicGain.gain.value = this.musicMuted ? 0 : 0.24;
+    this.musicFilter.connect(this.musicGain);
+    this.musicGain.connect(this.masterGain);
 
     this.noiseBuffer = this.createNormalizedPinkNoiseBuffer(ctx, 2.5);
 
@@ -187,6 +201,125 @@ export class SoundEngine {
     if (this.ctx && this.masterGain) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.9, this.ctx.currentTime, 0.04);
     }
+  }
+
+  setMusicMuted(muted: boolean): void {
+    this.musicMuted = muted;
+    if (this.ctx && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(muted ? 0 : 0.24, this.ctx.currentTime, 0.06);
+    }
+  }
+
+  /** Adaptive 4-Act procedural winter soundtrack with Tetris-style tension tempo ramp & Fever shimmer! */
+  updateAdaptiveMusic(
+    dt: number,
+    act: ToneAct,
+    dangerLevel: number,
+    feverActive: boolean,
+    paused: boolean
+  ): void {
+    if (
+      paused ||
+      this.muted ||
+      this.musicMuted ||
+      !this.ctx ||
+      !this.unlocked ||
+      !this.musicFilter ||
+      this.ctx.state !== 'running'
+    ) {
+      return;
+    }
+
+    const baseBpm = act === 1 ? 86 : act === 2 ? 104 : act === 3 ? 112 : 118;
+    const effBpm = baseBpm * (1 + dangerLevel * 0.22) * (feverActive ? 1.12 : 1.0);
+    const eighthSec = 30 / effBpm; // 1 eighth-note step
+
+    this.musicFilter.frequency.setTargetAtTime(
+      feverActive ? 2900 : 1750 + dangerLevel * 600,
+      this.ctx.currentTime,
+      0.12
+    );
+
+    this.musicStepTimer -= dt;
+    if (this.musicStepTimer > 0) return;
+    this.musicStepTimer += eighthSec;
+
+    const step = this.musicStepIndex++;
+    const bar = Math.floor(step / 8) % 4;
+    const beat = step % 8;
+
+    // 4 distinct musical Act progressions (Hz arrays: [bass, root, third, fifth, color])
+    const PROGS: Record<ToneAct, number[][]> = {
+      // Act I: Amber Twilight — cozy warm Cmaj9 -> Am9 -> Fmaj7 -> G6
+      1: [
+        [130.81, 261.63, 329.63, 392.0, 587.33],
+        [110.0, 220.0, 261.63, 329.63, 493.88],
+        [174.61, 261.63, 329.63, 440.0, 523.25],
+        [196.0, 246.94, 329.63, 392.0, 587.33],
+      ],
+      // Act II: Electric Arctic — crisp Dm9 -> Bbmaj7 -> Csus2 -> Am7
+      2: [
+        [146.83, 293.66, 349.23, 440.0, 659.25],
+        [116.54, 233.08, 293.66, 349.23, 523.25],
+        [130.81, 261.63, 293.66, 392.0, 587.33],
+        [110.0, 220.0, 261.63, 329.63, 493.88],
+      ],
+      // Act III: Alpine Sunset — cinematic Fmaj7 -> Dm9 -> Bbmaj7 -> C9
+      3: [
+        [174.61, 261.63, 349.23, 440.0, 659.25],
+        [146.83, 261.63, 329.63, 440.0, 587.33],
+        [116.54, 233.08, 293.66, 440.0, 587.33],
+        [130.81, 261.63, 329.63, 392.0, 587.33],
+      ],
+      // Act IV: Aurora & Dawn — ethereal Em9 -> Cmaj9 -> Gmaj7 -> D6
+      4: [
+        [164.81, 246.94, 329.63, 392.0, 739.99],
+        [130.81, 261.63, 329.63, 493.88, 659.25],
+        [196.0, 246.94, 369.99, 493.88, 739.99],
+        [146.83, 293.66, 369.99, 493.88, 659.25],
+      ],
+    };
+
+    const chord = PROGS[act][bar];
+    const now = this.ctx.currentTime;
+
+    // Warm root pad pulse on downbeat of each bar
+    if (beat === 0) {
+      const bass = this.ctx.createOscillator();
+      const bg = this.ctx.createGain();
+      bass.type = act === 3 ? 'triangle' : 'sine';
+      bass.frequency.setValueAtTime(chord[0], now);
+      bg.gain.setValueAtTime(0.001, now);
+      bg.gain.linearRampToValueAtTime(0.24, now + 0.08);
+      bg.gain.exponentialRampToValueAtTime(0.001, now + eighthSec * 7.4);
+      bass.connect(bg);
+      bg.connect(this.musicFilter);
+      bass.start(now);
+      bass.stop(now + eighthSec * 7.6);
+    }
+
+    // Gentle melodic arpeggio voice (pattern varies naturally per Act)
+    const arpPattern = act === 1 ? [1, 2, 3, 4, 3, 2, 4, 3] : [1, 3, 2, 4, 3, 4, 2, 3];
+    const noteIdx = arpPattern[beat];
+    if (act === 1 && (beat === 3 || beat === 7) && !feverActive) return; // cozy breathing space
+
+    const octaveBoost = feverActive && beat % 2 === 0 ? 2.0 : 1.0;
+    const freq = chord[noteIdx] * octaveBoost;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = act === 2 || feverActive ? 'triangle' : 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+
+    const peak = feverActive ? 0.16 : 0.11 + dangerLevel * 0.04;
+    const dur = Math.min(0.65, eighthSec * (act === 2 ? 1.5 : 2.3));
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(peak, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(g);
+    g.connect(this.musicFilter);
+    osc.start(now);
+    osc.stop(now + dur + 0.03);
   }
 
   silenceContinuous(): void {

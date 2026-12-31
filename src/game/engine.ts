@@ -1,4 +1,12 @@
-import type { BlastRing, FloatingPopup, HudSnapshot, LevelDef, PointerState, ToolId } from './types';
+import type {
+  BlastRing,
+  FloatingPopup,
+  HudSnapshot,
+  LevelDef,
+  PointerState,
+  ShiftSummary,
+  ToolId,
+} from './types';
 import { LEVELS } from './levels';
 import { SnowWorld } from './snow';
 import { WeatherSystem } from './weather';
@@ -15,6 +23,8 @@ import { SecretDriveBonusGame } from './bonus/secretDriveBonus';
 export interface ProgressData {
   completedLevels: number[];
   bestScores: Record<number, number>;
+  bestStars: Record<number, number>;
+  secretsFound: number[];
 }
 
 const STORAGE_KEY = 'snowdrift_progress_v1';
@@ -30,7 +40,13 @@ export interface EngineCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onBonusHudUpdate: (info: BonusHudInfo | null) => void;
   onToast: (message: string) => void;
-  onShiftEnd: (won: boolean, level: LevelDef, score: number, failReason?: string) => void;
+  onShiftEnd: (
+    won: boolean,
+    level: LevelDef,
+    score: number,
+    failReason?: string,
+    summary?: ShiftSummary
+  ) => void;
 }
 
 export class GameEngine {
@@ -89,6 +105,13 @@ export class GameEngine {
   private dangerLevel = 0; // 0..1 smooth frost-creep intensity
   private wasInDanger = false;
   private clutchCooldown = 0;
+
+  // Phase 2: 3-Star Mastery & Hidden Secret Run Telemetry
+  private peakLoadPct = 0;
+  private damageTaken = 0;
+  private combosTriggered = 0;
+  private secretFoundThisRun = false;
+
   private elapsed = 0;
   private lastHudPush = 0;
   private rafId = 0;
@@ -102,7 +125,7 @@ export class GameEngine {
     space: false,
   };
 
-  progress: ProgressData = { completedLevels: [], bestScores: {} };
+  progress: ProgressData = { completedLevels: [], bestScores: {}, bestStars: {}, secretsFound: [] };
 
   pointer: PointerState = {
     x: 0,
@@ -166,6 +189,42 @@ export class GameEngine {
       maxLife: 0.48,
     });
     if (this.blastRings.length > 12) this.blastRings.shift();
+  }
+
+  private awardLevelSecret(x: number, y: number, label: string): void {
+    if (this.secretFoundThisRun) return;
+    this.secretFoundThisRun = true;
+    const lvlId = this.currentLevel.id;
+    if (!this.progress.secretsFound.includes(lvlId)) {
+      this.progress.secretsFound.push(lvlId);
+      this.saveProgress();
+    }
+    this.score += 750;
+    this.audio.playChordBurst(true);
+    this.audio.triggerHaptic(22);
+    this.addBlastRing(x, y, 185, '#fde047');
+    this.addPopup(x, y - 16, `🔑 SECRET! +750`, '#fef08a', 1.38);
+    this.callbacks.onToast(`🔑 HIDDEN SECRET FOUND: ${label}! (+750 Warmth)`);
+  }
+
+  private buildShiftSummary(): ShiftSummary {
+    const lvl = this.currentLevel;
+    const star1 = true;
+    const star2 = this.peakLoadPct < 65;
+    const star3 = this.damageTaken === 0 && this.combosTriggered >= 1;
+    const stars = (star1 ? 1 : 0) + (star2 ? 1 : 0) + (star3 ? 1 : 0);
+    const secretFound = this.secretFoundThisRun || this.progress.secretsFound.includes(lvl.id);
+    return {
+      stars,
+      star1,
+      star2,
+      star3,
+      peakLoadPct: this.peakLoadPct,
+      damageTaken: this.damageTaken,
+      combosTriggered: this.combosTriggered,
+      secretFound,
+      secretLabel: lvl.secretHint,
+    };
   }
 
   getUnlockedTools(): ToolId[] {
@@ -264,6 +323,10 @@ export class GameEngine {
     this.dangerLevel = 0;
     this.wasInDanger = false;
     this.clutchCooldown = 0;
+    this.peakLoadPct = 0;
+    this.damageTaken = 0;
+    this.combosTriggered = 0;
+    this.secretFoundThisRun = false;
 
     const unlocked = this.getUnlockedTools();
     if (!unlocked.includes(this.activeTool)) {
@@ -442,6 +505,9 @@ export class GameEngine {
       }
     }
 
+    // Adaptive 4-Act procedural winter soundtrack with Tetris-style tension tempo ramp!
+    this.audio.updateAdaptiveMusic(dt, level.act, this.dangerLevel, feverActive, this.paused || this.ended);
+
     // 18-second Heavy Plow Truck cooldown
     if (this.plowCooldown > 0) {
       this.plowCooldown = Math.max(0, this.plowCooldown - dt);
@@ -497,6 +563,7 @@ export class GameEngine {
       this.steamBlastCooldown = 0.85;
       this.hitStopTimer = 0.044;
       this.shakeMag = Math.max(this.shakeMag, 10.5);
+      this.combosTriggered++;
       const pts = Math.round(600 * this.combo * (feverActive ? 2 : 1));
       this.score += pts;
       if (!feverActive) this.feverCharge = Math.min(100, this.feverCharge + 18);
@@ -506,7 +573,11 @@ export class GameEngine {
       this.addBlastRing(bp.x, bp.y, 220, '#38bdf8');
       this.addBlastRing(bp.x, bp.y, 155, '#fde047');
       this.addPopup(bp.x, bp.y - 24, `💨 STEAM BLAST! +${pts}`, '#fef08a', 1.35);
-      this.callbacks.onToast('💨 TOOL ALCHEMY: Salt + Heater triggered a FLASH STEAM BLAST!');
+      if (level.id >= 7 && !this.secretFoundThisRun) {
+        this.awardLevelSecret(bp.x, bp.y - 44, 'Salt + Heater Flash Steam Alchemy');
+      } else {
+        this.callbacks.onToast('💨 TOOL ALCHEMY: Salt + Heater triggered a FLASH STEAM BLAST!');
+      }
     }
 
     // Drain Heater fuel when firing (7s ON -> 5s OFF! Paused during Sunbreak Fever!)
@@ -550,7 +621,12 @@ export class GameEngine {
       this.callbacks.onToast('🌪️ SNOWNADO descending from the top roofs — DODGE IT!');
     }
 
+    if (entRes.snowmanSecretPos) {
+      this.awardLevelSecret(entRes.snowmanSecretPos.x, entRes.snowmanSecretPos.y, 'Joyful Cheerful Snowman');
+    }
+
     if (entRes.secretCaveEntered) {
+      this.awardLevelSecret(this.entities.secretCave.x, this.entities.secretCave.y - 36, 'Secret Alpine Cave');
       this.audio.playChime(1.35);
       this.callbacks.onToast('🕳️ Secret Cave opened with your Broom! Entering the winding country road...');
       this.startBonus('cave');
@@ -603,6 +679,7 @@ export class GameEngine {
 
     // 92% Completion Snap Celebration!
     if (fieldRes.snappedLedges.length > 0) {
+      this.combosTriggered += fieldRes.snappedLedges.length;
       this.audio.playChordBurst(false);
       this.audio.triggerHaptic(14);
       for (const snap of fieldRes.snappedLedges) {
@@ -682,6 +759,7 @@ export class GameEngine {
         return;
       } else if (entRes.smallMonsterHit) {
         this.hp = Math.max(0, this.hp - 1);
+        this.damageTaken++;
         this.invulnTimer = 1.4;
         this.damageFlash = 0.85;
         this.shakeMag = 9;
@@ -736,6 +814,7 @@ export class GameEngine {
     if (!feverActive && this.feverCharge >= 100 && !this.ended) {
       this.feverTimer = 7.0;
       this.feverCharge = 100;
+      this.combosTriggered++;
       this.shakeMag = Math.max(this.shakeMag, 6);
       this.audio.playChordBurst(true);
       this.audio.triggerHaptic(22);
@@ -752,6 +831,9 @@ export class GameEngine {
 
     // Near-Miss Frost Creep (>=78% load) + CLUTCH SAVE (+1,000 when pulling back below 56%!)
     const { load: curLoad } = this.world.computeSnowLoad();
+    if (!this.zenMode && !this.ended) {
+      this.peakLoadPct = Math.max(this.peakLoadPct, Math.min(100, Math.round(curLoad * 100)));
+    }
     const dangerTarget =
       !this.zenMode && !this.broomFinishActive && !this.ended && curLoad >= 0.78
         ? Math.min(1, (curLoad - 0.78) / 0.2)
@@ -802,9 +884,10 @@ export class GameEngine {
           } else {
             this.ended = true;
             this.paused = true;
-            this.recordWin(level.id, this.score);
+            const summary = this.buildShiftSummary();
+            this.recordWin(level.id, this.score, summary.stars);
             this.audio.playChime(1.25);
-            this.callbacks.onShiftEnd(true, level, this.score);
+            this.callbacks.onShiftEnd(true, level, this.score, undefined, summary);
           }
         }
       } else {
@@ -833,9 +916,10 @@ export class GameEngine {
         if (this.broomFinishProgress >= 1) {
           this.ended = true;
           this.paused = true;
-          this.recordWin(level.id, this.score);
+          const summary = this.buildShiftSummary();
+          this.recordWin(level.id, this.score, summary.stars);
           this.audio.playChime(1.3);
-          this.callbacks.onShiftEnd(true, level, this.score);
+          this.callbacks.onShiftEnd(true, level, this.score, undefined, summary);
         }
       }
     }
@@ -883,6 +967,7 @@ export class GameEngine {
       feverActive: this.feverTimer > 0,
       feverTimer: this.feverTimer,
       dangerLevel: this.dangerLevel,
+      freezingSnap: this.weather.freezingSnap,
       monsterSlowTimer: this.monsterSlowTimer,
       thermalCooldown: this.thermalCooldown,
       thermalFuel: this.thermalFuel,
@@ -906,6 +991,8 @@ export class GameEngine {
     this.callbacks.onHudUpdate({
       levelId: this.currentLevel.id,
       levelName: `${this.currentLevel.id}. ${this.currentLevel.name}`,
+      act: this.currentLevel.act,
+      actName: this.currentLevel.actName,
       weatherIcon: weatherDisp.icon,
       weatherLabel: weatherDisp.label,
       fallRateTag: weatherDisp.rateTag,
@@ -937,6 +1024,8 @@ export class GameEngine {
       plowTruckMaxCooldown: PLOW_TRUCK_COOLDOWN_SEC,
       audioUnlocked: this.audio.unlocked,
       audioMuted: this.audio.muted,
+      musicMuted: this.audio.musicMuted,
+      secretFound: this.secretFoundThisRun || this.progress.secretsFound.includes(this.currentLevel.id),
     });
   }
 
@@ -1118,16 +1207,27 @@ export class GameEngine {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
-      const parsed = JSON.parse(raw) as ProgressData;
-      if (Array.isArray(parsed.completedLevels)) {
-        this.progress = parsed;
-      }
+      const parsed = JSON.parse(raw) as Partial<ProgressData>;
+      this.progress = {
+        completedLevels: Array.isArray(parsed.completedLevels) ? parsed.completedLevels : [],
+        bestScores: parsed.bestScores ?? {},
+        bestStars: parsed.bestStars ?? {},
+        secretsFound: Array.isArray(parsed.secretsFound) ? parsed.secretsFound : [],
+      };
     } catch {
       // ignore
     }
   }
 
-  private recordWin(levelId: number, score: number): void {
+  private saveProgress(): void {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.progress));
+    } catch {
+      // ignore
+    }
+  }
+
+  private recordWin(levelId: number, score: number, stars = 1): void {
     if (!this.progress.completedLevels.includes(levelId)) {
       this.progress.completedLevels.push(levelId);
     }
@@ -1135,10 +1235,10 @@ export class GameEngine {
     if (score > prev) {
       this.progress.bestScores[levelId] = score;
     }
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.progress));
-    } catch {
-      // ignore
+    const prevStars = this.progress.bestStars[levelId] ?? 0;
+    if (stars > prevStars) {
+      this.progress.bestStars[levelId] = stars;
     }
+    this.saveProgress();
   }
 }
