@@ -16,8 +16,8 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap"
       rel="stylesheet"
     />
-    <script type="module" crossorigin src="./assets/index-BhXYp5iP.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-D1NVxdjg.css">
+    <script type="module" crossorigin src="./assets/index-lncyYyDO.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DTDHrwgl.css">
   </head>
   <body>
     <div id="app">
@@ -88,7 +88,10 @@
         </div>
 
         <div class="hud-group hud-right">
-          <button id="btn-bonus-menu" class="pill-btn bonus-pill" title="Play Midpoint Bobsled or Final Plane & Ski Bonus Games">
+          <button id="btn-village" class="pill-btn village-pill" title="Cozy Snowbound Village Upgrades & Interactive Snowglobe Shelf">
+            <span>🏡 Village</span>
+          </button>
+          <button id="btn-bonus-menu" class="pill-btn bonus-pill" title="Play Midpoint Bobsled, Secret Cave, or Final Plane & Ski Bonus Games">
             <span>🛷 Bonus</span>
           </button>
           <button id="btn-zen" class="pill-btn" title="Toggle Zen Cozy Mode (No Fail State)">
@@ -165,6 +168,11 @@
       <!-- Bottom Tool Dock -->
       <footer id="hud-bottom">
         <div id="tool-dock" class="tool-dock"></div>
+        <button id="btn-cocoa-flare" class="flare-btn hidden" title="Deploy Hot Cocoa Flare (Key F) — melts snow & speeds up Helpers for 6.5s!">
+          <span class="flare-icon">☕</span>
+          <span class="flare-label">Flare</span>
+          <span id="flare-count" class="flare-count">1</span>
+        </button>
         <button id="btn-plow-truck" class="plow-btn hidden" title="Summon Heavy Plow Truck (Space — 1 per 18 seconds)">
           <img src="./sprites/plow_truck.png" alt="Heavy Plow Truck" class="plow-sprite" />
           <div class="plow-meta">
